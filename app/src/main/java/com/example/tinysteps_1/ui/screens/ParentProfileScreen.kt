@@ -1,4 +1,4 @@
-package com.example.tinysteps_1.ui
+package com.example.tinysteps_1.ui.screens
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult

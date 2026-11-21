@@ -1,4 +1,4 @@
-package com.example.tinysteps_1.ui
+package com.example.tinysteps_1.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -50,25 +50,29 @@ import com.example.tinysteps_1.R
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
 
 object MockPairingRepository {
-    private val validCodes = mutableMapOf<String, Boolean>(
-        "482913" to true,
-        "123456" to true
+    private val activeCodes = mutableMapOf<String, String>(
+        "482913" to "1",
+        "123456" to "2"
     )
 
-    fun registerCode(code: String) {
-        validCodes[code] = true
+    fun registerCode(code: String, childId: String, previousCode: String? = null) {
+        if (!previousCode.isNullOrBlank()) {
+            activeCodes.remove(previousCode)
+        }
+        activeCodes[code] = childId
+    }
+
+    fun validateAndConsumeCode(code: String): String? {
+        val childId = activeCodes[code]
+        if (childId != null) {
+            activeCodes.remove(code)
+            return childId
+        }
+        return null
     }
 
     fun isCodeValid(code: String): Boolean {
-        return validCodes[code] == true
-    }
-
-    fun consumeCode(code: String): Boolean {
-        if (validCodes[code] == true) {
-            validCodes[code] = false
-            return true
-        }
-        return false
+        return activeCodes.containsKey(code)
     }
 }
 
@@ -97,27 +101,27 @@ class EnterCodeViewModel : ViewModel() {
         }
     }
 
-    fun validateAndConnect(): Boolean {
+    fun validateAndConnect(): String? {
         val code = uiState.enteredCode
         if (code.length != 6) {
             uiState = uiState.copy(errorMessage = "Please enter all 6 digits")
-            return false
+            return null
         }
 
-        if (MockPairingRepository.isCodeValid(code)) {
-            MockPairingRepository.consumeCode(code)
+        val linkedChildId = MockPairingRepository.validateAndConsumeCode(code)
+        if (linkedChildId != null) {
             uiState = uiState.copy(isConnected = true, errorMessage = null)
-            return true
+            return linkedChildId
         } else {
             uiState = uiState.copy(errorMessage = "Invalid or expired code. Please ask Mom or Dad for a new code.")
-            return false
+            return null
         }
     }
 }
 
 @Composable
 fun EnterCodeRoute(
-    onConnectSuccess: () -> Unit,
+    onConnectSuccess: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: EnterCodeViewModel = viewModel()
@@ -127,8 +131,9 @@ fun EnterCodeRoute(
         onDigitEntered = viewModel::onDigitEntered,
         onDeleteDigit = viewModel::onDeleteDigit,
         onConnect = {
-            if (viewModel.validateAndConnect()) {
-                onConnectSuccess()
+            val linkedChildId = viewModel.validateAndConnect()
+            if (linkedChildId != null) {
+                onConnectSuccess(linkedChildId)
             }
         },
         onBack = onBack,

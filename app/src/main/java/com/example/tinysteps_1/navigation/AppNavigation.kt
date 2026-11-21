@@ -1,24 +1,20 @@
-package com.example.tinysteps_1.ui
+package com.example.tinysteps_1.navigation
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.tinysteps_1.ui.screens.*
 
 object Routes {
     const val SPLASH = "splash"
     const val ROLE_SELECTION = "role_selection"
     const val PARENT_SIGNIN = "parent_signin"
     const val CHILD_ENTERCODE = "child_entercode"
-    const val DEMO_MODE = "demo_mode"
     const val CREATE_ACCOUNT = "create_account"
     const val PARENT_HOME = "parent_home"
     const val TASK_DETAILS = "task_details/{taskId}"
@@ -36,8 +32,7 @@ object Routes {
     const val SETTINGS_LIST = "settings_list"
     const val PROFILE = "profile"
     const val CHANGE_PASSWORD = "change_password"
-    const val HELP_SUPPORT = "help_support"
-    const val CHOOSE_CHILD = "choose_child"
+    const val CHOOSE_CHILD = "choose_child?mode={mode}"
     const val CHOOSE_BUDDY = "choose_buddy?childId={childId}"
     const val CHILD_HOME = "child_home?childId={childId}"
     const val STEP_BY_STEP_TASK = "step_by_step_task/{taskId}?childId={childId}"
@@ -76,9 +71,6 @@ fun AppNavigation(
                 },
                 onChildContinue = {
                     navController.navigate(Routes.CHILD_ENTERCODE)
-                },
-                onTryDemo = {
-                    navController.navigate(Routes.DEMO_MODE)
                 }
             )
         }
@@ -114,7 +106,12 @@ fun AppNavigation(
             )
         }
         composable(Routes.PARENT_HOME) {
+            val viewModel: ParentHomeViewModel = viewModel()
+            LaunchedEffect(Unit) {
+                viewModel.onTabSelected(ParentTab.HOME)
+            }
             ParentHomeRoute(
+                viewModel = viewModel,
                 onTaskClick = { taskId ->
                     navController.navigate("task_details/$taskId")
                 },
@@ -125,17 +122,17 @@ fun AppNavigation(
                     navController.navigate(Routes.NOTIFICATIONS)
                 },
                 onTabSelected = { tab ->
-                    when (tab) {
-                        ParentTab.HOME -> { /* Already on Home */ }
-                        ParentTab.CHILDREN -> navController.navigate(Routes.CHILDREN_LIST)
-                        ParentTab.REWARDS -> navController.navigate(Routes.REWARDS_LIST)
-                        ParentTab.SETTINGS -> navController.navigate(Routes.SETTINGS_LIST)
-                    }
+                    navController.navigateToParentTab(tab)
                 }
             )
         }
         composable(Routes.CHILDREN_LIST) {
+            val viewModel: MyChildrenViewModel = viewModel()
+            LaunchedEffect(Unit) {
+                viewModel.onTabSelected(ParentTab.CHILDREN)
+            }
             MyChildrenRoute(
+                viewModel = viewModel,
                 onChildClick = { childId ->
                     navController.navigate("child_report/$childId")
                 },
@@ -143,17 +140,17 @@ fun AppNavigation(
                     navController.navigate("add_edit_child?childId=new")
                 },
                 onTabSelected = { tab ->
-                    when (tab) {
-                        ParentTab.HOME -> navController.navigate(Routes.PARENT_HOME)
-                        ParentTab.CHILDREN -> { /* Already on Children */ }
-                        ParentTab.REWARDS -> navController.navigate(Routes.REWARDS_LIST)
-                        ParentTab.SETTINGS -> navController.navigate(Routes.SETTINGS_LIST)
-                    }
+                    navController.navigateToParentTab(tab)
                 }
             )
         }
         composable(Routes.REWARDS_LIST) {
+            val viewModel: RewardsViewModel = viewModel()
+            LaunchedEffect(Unit) {
+                viewModel.onTabSelected(ParentTab.REWARDS)
+            }
             RewardsRoute(
+                viewModel = viewModel,
                 onRewardClick = { rewardId ->
                     navController.navigate("add_edit_reward?rewardId=$rewardId")
                 },
@@ -164,29 +161,24 @@ fun AppNavigation(
                     navController.navigate(Routes.REWARD_REQUESTS)
                 },
                 onTabSelected = { tab ->
-                    when (tab) {
-                        ParentTab.HOME -> navController.navigate(Routes.PARENT_HOME)
-                        ParentTab.CHILDREN -> navController.navigate(Routes.CHILDREN_LIST)
-                        ParentTab.REWARDS -> { /* Already on Rewards */ }
-                        ParentTab.SETTINGS -> navController.navigate(Routes.SETTINGS_LIST)
-                    }
+                    navController.navigateToParentTab(tab)
                 }
             )
         }
         composable(Routes.REWARD_REQUESTS) {
+            val viewModel: RewardRequestsViewModel = viewModel()
+            LaunchedEffect(Unit) {
+                viewModel.onTabSelected(ParentTab.REWARDS)
+            }
             RewardRequestsRoute(
+                viewModel = viewModel,
                 onRewardsClick = {
                     navController.navigate(Routes.REWARDS_LIST) {
                         popUpTo(Routes.REWARDS_LIST) { inclusive = true }
                     }
                 },
                 onTabSelected = { tab ->
-                    when (tab) {
-                        ParentTab.HOME -> navController.navigate(Routes.PARENT_HOME)
-                        ParentTab.CHILDREN -> navController.navigate(Routes.CHILDREN_LIST)
-                        ParentTab.REWARDS -> navController.navigate(Routes.REWARDS_LIST)
-                        ParentTab.SETTINGS -> navController.navigate(Routes.SETTINGS_LIST)
-                    }
+                    navController.navigateToParentTab(tab)
                 }
             )
         }
@@ -286,6 +278,7 @@ fun AppNavigation(
                             val targetTask = relatedId ?: "t1"
                             navController.navigate("task_details/$targetTask")
                         }
+
                         NotificationType.STARS_EARNED -> {
                             val targetChild = relatedId ?: "1"
                             navController.navigate("child_report/$targetChild")
@@ -296,12 +289,16 @@ fun AppNavigation(
             )
         }
         composable(Routes.SETTINGS_LIST) {
+            val viewModel: SettingsViewModel = viewModel()
+            LaunchedEffect(Unit) {
+                viewModel.onTabSelected(ParentTab.SETTINGS)
+            }
             SettingsRoute(
+                viewModel = viewModel,
                 onProfileClick = { navController.navigate(Routes.PROFILE) },
                 onChangePassword = { navController.navigate(Routes.CHANGE_PASSWORD) },
-                onManageChildren = { navController.navigate(Routes.CHILDREN_LIST) },
-                onLinkDevice = { navController.navigate("link_device?childId=1") },
-                onHelpSupport = { navController.navigate(Routes.HELP_SUPPORT) },
+                onManageChildren = { navController.navigateToParentTab(ParentTab.CHILDREN) },
+                onLinkDevice = { navController.navigate("choose_child?mode=link") },
                 onSwitchAccount = {
                     navController.navigate(Routes.ROLE_SELECTION) {
                         popUpTo(0) { inclusive = true }
@@ -313,12 +310,7 @@ fun AppNavigation(
                     }
                 },
                 onTabSelected = { tab ->
-                    when (tab) {
-                        ParentTab.HOME -> navController.navigate(Routes.PARENT_HOME)
-                        ParentTab.CHILDREN -> navController.navigate(Routes.CHILDREN_LIST)
-                        ParentTab.REWARDS -> navController.navigate(Routes.REWARDS_LIST)
-                        ParentTab.SETTINGS -> { /* Already on Settings */ }
-                    }
+                    navController.navigateToParentTab(tab)
                 }
             )
         }
@@ -326,7 +318,7 @@ fun AppNavigation(
             ParentProfileRoute(
                 onSaveSuccess = { navController.popBackStack() },
                 onBack = { navController.popBackStack() },
-                onChildrenClick = { navController.navigate(Routes.CHILDREN_LIST) }
+                onChildrenClick = { navController.navigateToParentTab(ParentTab.CHILDREN) }
             )
         }
         composable(Routes.CHANGE_PASSWORD) {
@@ -337,18 +329,23 @@ fun AppNavigation(
         }
         composable(Routes.CHILD_ENTERCODE) {
             EnterCodeRoute(
-                onConnectSuccess = {
-                    navController.navigate(Routes.CHOOSE_CHILD) {
+                onConnectSuccess = { linkedChildId ->
+                    navController.navigate("choose_buddy?childId=$linkedChildId") {
                         popUpTo(Routes.ROLE_SELECTION) { inclusive = true }
                     }
                 },
                 onBack = { navController.popBackStack() }
             )
         }
-        composable(Routes.CHOOSE_CHILD) {
+        composable(Routes.CHOOSE_CHILD) { backStackEntry ->
+            val mode = backStackEntry.arguments?.getString("mode") ?: "buddy"
             ChooseChildRoute(
                 onChildChosen = { childId ->
-                    navController.navigate("choose_buddy?childId=$childId")
+                    if (mode == "link") {
+                        navController.navigate("link_device?childId=$childId")
+                    } else {
+                        navController.navigate("choose_buddy?childId=$childId")
+                    }
                 },
                 onBack = { navController.popBackStack() }
             )
@@ -367,8 +364,13 @@ fun AppNavigation(
         }
         composable(Routes.CHILD_HOME) { backStackEntry ->
             val childId = backStackEntry.arguments?.getString("childId") ?: "1"
+            val viewModel: ChildHomeViewModel = viewModel()
+            LaunchedEffect(childId) {
+                viewModel.onTabSelected(ChildTab.HOME)
+            }
             ChildHomeRoute(
                 childId = childId,
+                viewModel = viewModel,
                 onOpenTask = { taskId ->
                     navController.navigate("step_by_step_task/$taskId?childId=$childId")
                 },
@@ -377,7 +379,9 @@ fun AppNavigation(
                 },
                 onTabSelected = { tab ->
                     when (tab) {
-                        ChildTab.HOME -> { /* Already on Child Home */ }
+                        ChildTab.HOME -> { /* Already on Child Home */
+                        }
+
                         ChildTab.MY_TASKS -> navController.navigate("child_tasks?childId=$childId")
                         ChildTab.REWARDS -> navController.navigate("child_rewards?childId=$childId")
                         ChildTab.ME -> navController.navigate("child_profile?childId=$childId")
@@ -387,15 +391,22 @@ fun AppNavigation(
         }
         composable(Routes.CHILD_TASKS) { backStackEntry ->
             val childId = backStackEntry.arguments?.getString("childId") ?: "1"
+            val viewModel: MyTasksViewModel = viewModel()
+            LaunchedEffect(childId) {
+                viewModel.onTabSelected(ChildTab.MY_TASKS)
+            }
             MyTasksRoute(
                 childId = childId,
+                viewModel = viewModel,
                 onOpenTask = { taskId ->
                     navController.navigate("step_by_step_task/$taskId?childId=$childId")
                 },
                 onTabSelected = { tab ->
                     when (tab) {
                         ChildTab.HOME -> navController.navigate("child_home?childId=$childId")
-                        ChildTab.MY_TASKS -> { /* Already on My Tasks */ }
+                        ChildTab.MY_TASKS -> { /* Already on My Tasks */
+                        }
+
                         ChildTab.REWARDS -> navController.navigate("child_rewards?childId=$childId")
                         ChildTab.ME -> navController.navigate("child_profile?childId=$childId")
                     }
@@ -436,8 +447,13 @@ fun AppNavigation(
         }
         composable(Routes.CHILD_REWARDS) { backStackEntry ->
             val childId = backStackEntry.arguments?.getString("childId") ?: "1"
+            val viewModel: RewardsStoreViewModel = viewModel()
+            LaunchedEffect(childId) {
+                viewModel.onTabSelected(ChildTab.REWARDS)
+            }
             RewardsStoreRoute(
                 childId = childId,
+                viewModel = viewModel,
                 onMyRewardsClick = {
                     navController.navigate("my_rewards?childId=$childId")
                 },
@@ -445,7 +461,9 @@ fun AppNavigation(
                     when (tab) {
                         ChildTab.HOME -> navController.navigate("child_home?childId=$childId")
                         ChildTab.MY_TASKS -> navController.navigate("child_tasks?childId=$childId")
-                        ChildTab.REWARDS -> { /* Already on Rewards Store */ }
+                        ChildTab.REWARDS -> { /* Already on Rewards Store */
+                        }
+
                         ChildTab.ME -> navController.navigate("child_profile?childId=$childId")
                     }
                 }
@@ -453,8 +471,13 @@ fun AppNavigation(
         }
         composable(Routes.MY_REWARDS) { backStackEntry ->
             val childId = backStackEntry.arguments?.getString("childId") ?: "1"
+            val viewModel: MyRewardsViewModel = viewModel()
+            LaunchedEffect(childId) {
+                viewModel.onTabSelected(ChildTab.REWARDS)
+            }
             MyRewardsRoute(
                 childId = childId,
+                viewModel = viewModel,
                 onBack = { navController.popBackStack() },
                 onTabSelected = { tab ->
                     when (tab) {
@@ -468,8 +491,13 @@ fun AppNavigation(
         }
         composable(Routes.CHILD_PROFILE) { backStackEntry ->
             val childId = backStackEntry.arguments?.getString("childId") ?: "1"
+            val viewModel: ChildProfileViewModel = viewModel()
+            LaunchedEffect(childId) {
+                viewModel.onTabSelected(ChildTab.ME)
+            }
             ChildProfileRoute(
                 childId = childId,
+                viewModel = viewModel,
                 onChangeBuddy = { id ->
                     navController.navigate("choose_buddy?childId=$id")
                 },
@@ -478,35 +506,29 @@ fun AppNavigation(
                         ChildTab.HOME -> navController.navigate("child_home?childId=$childId")
                         ChildTab.MY_TASKS -> navController.navigate("child_tasks?childId=$childId")
                         ChildTab.REWARDS -> navController.navigate("child_rewards?childId=$childId")
-                        ChildTab.ME -> { /* Already on Child Profile */ }
+                        ChildTab.ME -> { /* Already on Child Profile */
+                        }
                     }
                 }
             )
         }
-        composable(Routes.HELP_SUPPORT) {
-            PlaceholderScreen(title = "Help & Support")
-        }
-        composable(Routes.DEMO_MODE) {
-            PlaceholderScreen(title = "Demo Mode")
-        }
     }
 }
 
-@Composable
-private fun PlaceholderScreen(
-    title: String,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground
-        )
+private fun NavHostController.navigateToParentTab(tab: ParentTab) {
+    val targetRoute = when (tab) {
+        ParentTab.HOME -> Routes.PARENT_HOME
+        ParentTab.CHILDREN -> Routes.CHILDREN_LIST
+        ParentTab.REWARDS -> Routes.REWARDS_LIST
+        ParentTab.SETTINGS -> Routes.SETTINGS_LIST
+    }
+    if (currentDestination?.route == targetRoute) return
+
+    navigate(targetRoute) {
+        popUpTo(Routes.PARENT_HOME) {
+            saveState = true
+        }
+        launchSingleTop = true
+        restoreState = true
     }
 }

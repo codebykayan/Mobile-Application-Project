@@ -1,4 +1,4 @@
-package com.example.tinysteps_1.ui
+package com.example.tinysteps_1.ui.screens
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -65,7 +65,6 @@ data class RoleSelectionUiState(
 fun RoleSelectionRoute(
     onParentContinue: () -> Unit,
     onChildContinue: () -> Unit,
-    onTryDemo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedRole by rememberSaveable { mutableStateOf(UserRole.PARENT) }
@@ -80,7 +79,6 @@ fun RoleSelectionRoute(
                 onChildContinue()
             }
         },
-        onTryDemo = onTryDemo,
         modifier = modifier
     )
 }
@@ -90,7 +88,6 @@ fun RoleSelectionScreen(
     uiState: RoleSelectionUiState,
     onRoleSelected: (UserRole) -> Unit,
     onContinue: () -> Unit,
-    onTryDemo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val backgroundBrush = Brush.verticalGradient(
@@ -208,34 +205,6 @@ fun RoleSelectionScreen(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
                     )
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Demo Mode Action
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onTryDemo)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Visibility,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(id = R.string.btn_try_demo),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = MaterialTheme.colorScheme.primary
                 )
             }
 
@@ -359,8 +328,7 @@ private fun RoleSelectionParentPreview() {
         RoleSelectionScreen(
             uiState = RoleSelectionUiState(selectedRole = UserRole.PARENT),
             onRoleSelected = {},
-            onContinue = {},
-            onTryDemo = {}
+            onContinue = {}
         )
     }
 }
@@ -372,8 +340,7 @@ private fun RoleSelectionChildPreview() {
         RoleSelectionScreen(
             uiState = RoleSelectionUiState(selectedRole = UserRole.CHILD),
             onRoleSelected = {},
-            onContinue = {},
-            onTryDemo = {}
+            onContinue = {}
         )
     }
 }

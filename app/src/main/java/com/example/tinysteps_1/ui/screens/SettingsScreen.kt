@@ -1,4 +1,4 @@
-package com.example.tinysteps_1.ui
+package com.example.tinysteps_1.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -97,7 +97,6 @@ fun SettingsRoute(
     onChangePassword: () -> Unit,
     onManageChildren: () -> Unit,
     onLinkDevice: () -> Unit,
-    onHelpSupport: () -> Unit,
     onSwitchAccount: () -> Unit,
     onSignOut: () -> Unit,
     onTabSelected: (ParentTab) -> Unit,
@@ -112,7 +111,6 @@ fun SettingsRoute(
         onChangePassword = onChangePassword,
         onManageChildren = onManageChildren,
         onLinkDevice = onLinkDevice,
-        onHelpSupport = onHelpSupport,
         onSwitchAccount = onSwitchAccount,
         onSignOut = onSignOut,
         onTabSelected = { tab ->
@@ -132,7 +130,6 @@ fun SettingsScreen(
     onChangePassword: () -> Unit,
     onManageChildren: () -> Unit,
     onLinkDevice: () -> Unit,
-    onHelpSupport: () -> Unit,
     onSwitchAccount: () -> Unit,
     onSignOut: () -> Unit,
     onTabSelected: (ParentTab) -> Unit,
@@ -280,15 +277,6 @@ fun SettingsScreen(
                                 title = stringResource(id = R.string.label_link_child_device),
                                 icon = Icons.Outlined.Link,
                                 onClick = onLinkDevice
-                            )
-
-                            HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
-
-                            // Help & Support Row
-                            SettingsRow(
-                                title = stringResource(id = R.string.label_help_support),
-                                icon = Icons.AutoMirrored.Outlined.HelpOutline,
-                                onClick = onHelpSupport
                             )
                         }
 
@@ -558,7 +546,6 @@ private fun SettingsDefaultPreview() {
             onChangePassword = {},
             onManageChildren = {},
             onLinkDevice = {},
-            onHelpSupport = {},
             onSwitchAccount = {},
             onSignOut = {},
             onTabSelected = {}
@@ -582,7 +569,6 @@ private fun SettingsArabicPreview() {
             onChangePassword = {},
             onManageChildren = {},
             onLinkDevice = {},
-            onHelpSupport = {},
             onSwitchAccount = {},
             onSignOut = {},
             onTabSelected = {}
@@ -606,7 +592,6 @@ private fun SettingsNotificationsDisabledPreview() {
             onChangePassword = {},
             onManageChildren = {},
             onLinkDevice = {},
-            onHelpSupport = {},
             onSwitchAccount = {},
             onSignOut = {},
             onTabSelected = {}

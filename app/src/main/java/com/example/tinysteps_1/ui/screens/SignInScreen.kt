@@ -1,4 +1,4 @@
-package com.example.tinysteps_1.ui
+package com.example.tinysteps_1.ui.screens
 
 import android.widget.Toast
 import androidx.compose.foundation.background

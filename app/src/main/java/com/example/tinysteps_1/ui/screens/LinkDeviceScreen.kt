@@ -1,4 +1,4 @@
-package com.example.tinysteps_1.ui
+package com.example.tinysteps_1.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -81,6 +81,7 @@ class LinkDeviceViewModel : ViewModel() {
             else -> Pair("Sara", "🐰")
         }
         val code = generateRandomCode()
+        MockPairingRepository.registerCode(code, childId)
         uiState = LinkDeviceUiState(
             childId = childId,
             childName = name,
@@ -92,7 +93,9 @@ class LinkDeviceViewModel : ViewModel() {
     }
 
     fun generateNewCode() {
+        val oldCode = uiState.pairingCode
         val newCode = generateRandomCode()
+        MockPairingRepository.registerCode(newCode, uiState.childId, previousCode = oldCode)
         uiState = uiState.copy(
             pairingCode = newCode,
             remainingSeconds = 600,
