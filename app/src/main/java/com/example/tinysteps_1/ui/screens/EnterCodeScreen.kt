@@ -1,3 +1,4 @@
+
 package com.example.tinysteps_1.ui.screens
 
 import androidx.compose.foundation.background
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Backspace
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -30,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,15 +41,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.repository.PairingRequestRepository
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
+import java.security.MessageDigest
 
 object MockPairingRepository {
     private val activeCodes = mutableMapOf<String, String>(
@@ -80,7 +90,8 @@ data class EnterCodeUiState(
     val enteredCode: String = "",
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
-    val isConnected: Boolean = false
+    val isConnected: Boolean = false,
+    val requestId: String? = null
 )
 
 class EnterCodeViewModel : ViewModel() {
@@ -88,35 +99,120 @@ class EnterCodeViewModel : ViewModel() {
         private set
 
     fun onDigitEntered(digit: Int) {
-        if (uiState.enteredCode.length < 6) {
+        if (!uiState.isLoading && uiState.requestId == null && uiState.enteredCode.length < 6) {
             val updatedCode = uiState.enteredCode + digit
             uiState = uiState.copy(enteredCode = updatedCode, errorMessage = null)
         }
     }
 
     fun onDeleteDigit() {
-        if (uiState.enteredCode.isNotEmpty()) {
+        if (!uiState.isLoading && uiState.requestId == null && uiState.enteredCode.isNotEmpty()) {
             val updatedCode = uiState.enteredCode.dropLast(1)
             uiState = uiState.copy(enteredCode = updatedCode, errorMessage = null)
         }
     }
 
-    fun validateAndConnect(): String? {
+    // This submits a request; it does NOT validate the six-digit code.
+    // Do not grant child data access until secure parent approval is implemented.
+    fun submitPairingRequest() {
         val code = uiState.enteredCode
-        if (code.length != 6) {
+        if (code.length != 6 || !code.all { it in '0'..'9' }) {
             uiState = uiState.copy(errorMessage = "Please enter all 6 digits")
-            return null
+            return
         }
+        if (uiState.isLoading || uiState.requestId != null) return
 
-        val linkedChildId = MockPairingRepository.validateAndConsumeCode(code)
-        if (linkedChildId != null) {
-            uiState = uiState.copy(isConnected = true, errorMessage = null)
-            return linkedChildId
-        } else {
-            uiState = uiState.copy(errorMessage = "Invalid or expired code. Please ask Mom or Dad for a new code.")
-            return null
+        viewModelScope.launch {
+            uiState = uiState.copy(isLoading = true, errorMessage = null)
+            try {
+                AuthRepository().signInAnonymously()
+
+                val bytes = MessageDigest.getInstance("SHA-256")
+                    .digest(code.toByteArray(Charsets.UTF_8))
+                val codeHash = bytes.joinToString("") {
+                    "%02x".format(it.toInt() and 0xff)
+                }
+
+                val requestId = PairingRequestRepository().createRequest(codeHash)
+                uiState = uiState.copy(isLoading = false, requestId = requestId)
+                observeApproval(requestId)
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = e.localizedMessage ?: "Unable to submit pairing request"
+                )
+            }
         }
     }
+
+    // Listen for Firestore status changes. Approval is not child authorization yet.
+    private fun observeApproval(requestId: String) {
+        viewModelScope.launch {
+            try {
+                PairingRequestRepository()
+                    .observeRequest(requestId)
+                    .collectLatest { request ->
+                        if (request == null) {
+                            uiState = uiState.copy(
+                                isConnected = false,
+                                errorMessage = "Pairing request was not found."
+                            )
+                            return@collectLatest
+                        }
+
+                        val currentUid = AuthRepository().currentUserId
+                        if (request.deviceUid != currentUid || request.requestId != requestId) {
+                            uiState = uiState.copy(
+                                isConnected = false,
+                                errorMessage = "Pairing request does not match this device."
+                            )
+                            return@collectLatest
+                        }
+
+                        when (request.status) {
+                            "pending" -> {
+                                uiState = uiState.copy(
+                                    isConnected = false,
+                                    errorMessage = null
+                                )
+                            }
+                            "approved" -> {
+                                // Do not navigate until authorized child access is implemented.
+                                if (request.childId.isNotBlank() && request.parentId.isNotBlank()) {
+                                    uiState = uiState.copy(
+                                        isConnected = true,
+                                        errorMessage = null
+                                    )
+                                } else {
+                                    uiState = uiState.copy(
+                                        isConnected = false,
+                                        errorMessage = "Approval data is incomplete."
+                                    )
+                                }
+                            }
+                            "rejected" -> {
+                                uiState = uiState.copy(
+                                    isConnected = false,
+                                    errorMessage = "Pairing request was rejected."
+                                )
+                            }
+                            else -> {
+                                uiState = uiState.copy(
+                                    isConnected = false,
+                                    errorMessage = "Unknown pairing request status."
+                                )
+                            }
+                        }
+                    }
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isConnected = false,
+                    errorMessage = "Unable to check approval status."
+                )
+            }
+        }
+    }
+
 }
 
 @Composable
@@ -130,12 +226,7 @@ fun EnterCodeRoute(
         uiState = viewModel.uiState,
         onDigitEntered = viewModel::onDigitEntered,
         onDeleteDigit = viewModel::onDeleteDigit,
-        onConnect = {
-            val linkedChildId = viewModel.validateAndConnect()
-            if (linkedChildId != null) {
-                onConnectSuccess(linkedChildId)
-            }
-        },
+        onConnect = viewModel::submitPairingRequest,
         onBack = onBack,
         modifier = modifier
     )
@@ -221,9 +312,12 @@ fun EnterCodeScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Heading: Let's connect!
+            // One screen, two visual states: code entry or request submitted.
+            val isWaitingForApproval = uiState.requestId != null
+
             Text(
-                text = stringResource(id = R.string.connect_heading),
+                text = if (isWaitingForApproval) "Almost there! 🎉"
+                else stringResource(id = R.string.connect_heading),
                 style = MaterialTheme.typography.headlineMedium.copy(
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Bold
@@ -233,9 +327,9 @@ fun EnterCodeScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Subtitle: Ask Mom or Dad for the 6-digit code
             Text(
-                text = stringResource(id = R.string.connect_subtitle),
+                text = if (isWaitingForApproval) "Your request was sent."
+                else stringResource(id = R.string.connect_subtitle),
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -243,7 +337,6 @@ fun EnterCodeScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Error Banner (if any)
             if (uiState.errorMessage != null) {
                 Text(
                     text = uiState.errorMessage,
@@ -254,55 +347,129 @@ fun EnterCodeScreen(
                 )
             }
 
-            // 6-Digit Code Input Row
-            CodeInputRow(code = uiState.enteredCode)
+            if (isWaitingForApproval) {
+                // The request is pending, NOT an authenticated/approved child session.
+                PairingWaitingCard(
+                    requestId = requireNotNull(uiState.requestId),
+                    approved = uiState.isConnected
+                )
+            } else {
+                // Original code entry UI remains unchanged.
+                CodeInputRow(code = uiState.enteredCode)
 
-            Spacer(modifier = Modifier.height(36.dp))
+                Spacer(modifier = Modifier.height(36.dp))
 
-            // Custom Number Keypad (0–9 + Delete)
-            NumberKeypad(
-                onDigitClick = onDigitEntered,
-                onDeleteClick = onDeleteDigit
-            )
+                NumberKeypad(
+                    onDigitClick = onDigitEntered,
+                    onDeleteClick = onDeleteDigit
+                )
 
-            Spacer(modifier = Modifier.weight(1f, fill = false))
-            Spacer(modifier = Modifier.height(28.dp))
+                Spacer(modifier = Modifier.weight(1f, fill = false))
+                Spacer(modifier = Modifier.height(28.dp))
 
-            // Connect Button
-            val isCodeComplete = uiState.enteredCode.length == 6
-            Button(
-                onClick = onConnect,
-                enabled = isCodeComplete && !uiState.isLoading,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                shape = RoundedCornerShape(28.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = Color.White,
-                    disabledContainerColor = Color(0xFFA8D5BA),
-                    disabledContentColor = Color.White
-                ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
-            ) {
-                if (uiState.isLoading) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        modifier = Modifier.size(24.dp),
-                        strokeWidth = 2.5.dp
-                    )
-                } else {
-                    Text(
-                        text = stringResource(id = R.string.btn_connect),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
+                val isCodeComplete = uiState.enteredCode.length == 6
+                Button(
+                    onClick = onConnect,
+                    enabled = isCodeComplete && !uiState.isLoading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = Color.White,
+                        disabledContainerColor = Color(0xFFA8D5BA),
+                        disabledContentColor = Color.White
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
+                ) {
+                    if (uiState.isLoading) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.5.dp
                         )
-                    )
+                    } else {
+                        Text(
+                            text = stringResource(id = R.string.btn_connect),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(32.dp))
+        }
+    }
+}
+
+// UI-only confirmation: approval polling and navigation are not yet implemented.
+@Composable
+private fun PairingWaitingCard(requestId: String, approved: Boolean = false) {
+    val clipboard = LocalClipboardManager.current
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFE4F6E9))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Schedule,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(48.dp)
+            )
+            Text(
+                text = if (approved) "Parent approved!" else "Waiting for approval...",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = if (approved) "Finishing setup is still required before you can enter." else "Ask Mom or Dad to approve your device.",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center
+            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(text = "Request ID", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = requestId,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(requestId))
+                    }) {
+                        Text("Copy Request ID")
+                    }
+                }
+            }
+            Text(
+                text = if (approved) "Approval received. Access is not enabled yet." else "Your device isn't connected yet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
@@ -494,6 +661,23 @@ private fun EnterCodeInvalidPreview() {
             uiState = EnterCodeUiState(
                 enteredCode = "999999",
                 errorMessage = "Invalid or expired code. Please ask Mom or Dad for a new code."
+            ),
+            onDigitEntered = {},
+            onDeleteDigit = {},
+            onConnect = {},
+            onBack = {}
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun EnterCodeWaitingPreview() {
+    TinyStepsTheme {
+        EnterCodeScreen(
+            uiState = EnterCodeUiState(
+                enteredCode = "482913",
+                requestId = "example-request-id"
             ),
             onDigitEntered = {},
             onDeleteDigit = {},
