@@ -1,3 +1,4 @@
+
 package com.example.tinysteps_1.ui.screens
 
 import android.widget.Toast
@@ -39,9 +40,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,10 +60,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.example.tinysteps_1.ui.viewmodel.CreateAccountViewModel
 
 enum class AccountRole {
     PARENT,
@@ -88,12 +90,21 @@ fun CreateAccountRoute(
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var isPasswordVisible by rememberSaveable { mutableStateOf(false) }
-    var selectedRole by rememberSaveable { mutableStateOf(AccountRole.PARENT) }
-    var isLoading by rememberSaveable { mutableStateOf(false) }
-    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val coroutineScope = rememberCoroutineScope()
+    var selectedRole by rememberSaveable {
+        mutableStateOf(AccountRole.PARENT)
+    }
+
     val context = LocalContext.current
+
+    val createAccountViewModel: CreateAccountViewModel = viewModel()
+    val viewModelState by createAccountViewModel.uiState.collectAsState()
+
+    LaunchedEffect(viewModelState.isSuccess) {
+        if (viewModelState.isSuccess) {
+            onAccountCreated()
+        }
+    }
 
     CreateAccountScreen(
         uiState = CreateAccountUiState(
@@ -102,50 +113,55 @@ fun CreateAccountRoute(
             password = password,
             isPasswordVisible = isPasswordVisible,
             selectedRole = selectedRole,
-            isLoading = isLoading,
-            errorMessage = errorMessage
+            isLoading = viewModelState.isLoading,
+            errorMessage = viewModelState.errorMessage
         ),
+
         onNameChange = {
             fullName = it
-            errorMessage = null
         },
+
         onEmailChange = {
             email = it
-            errorMessage = null
         },
+
         onPasswordChange = {
             password = it
-            errorMessage = null
         },
-        onTogglePasswordVisibility = { isPasswordVisible = !isPasswordVisible },
-        onRoleSelected = { selectedRole = it },
-        onCreateAccount = {
-            if (fullName.isBlank()) {
-                errorMessage = "Please enter your full name"
-                return@CreateAccountScreen
-            }
-            if (email.isBlank() || !email.contains("@") || !email.contains(".")) {
-                errorMessage = "Please enter a valid email address"
-                return@CreateAccountScreen
-            }
-            if (password.length < 8) {
-                errorMessage = "Password must be at least 8 characters"
-                return@CreateAccountScreen
-            }
 
-            isLoading = true
-            coroutineScope.launch {
-                delay(1000L)
-                isLoading = false
-                onAccountCreated()
-            }
+        onTogglePasswordVisibility = {
+            isPasswordVisible = !isPasswordVisible
         },
+
+        onRoleSelected = {
+            selectedRole = it
+        },
+
+        onCreateAccount = {
+            createAccountViewModel.createAccount(
+                name = fullName,
+                email = email,
+                password = password,
+                role = selectedRole.name
+            )
+        },
+
         onTermsClick = {
-            Toast.makeText(context, "Terms of Service clicked", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                "Terms of Service clicked",
+                Toast.LENGTH_SHORT
+            ).show()
         },
+
         onPrivacyClick = {
-            Toast.makeText(context, "Privacy Policy clicked", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                "Privacy Policy clicked",
+                Toast.LENGTH_SHORT
+            ).show()
         },
+
         onBack = onBack,
         modifier = modifier
     )
@@ -178,21 +194,21 @@ fun CreateAccountScreen(
         ) {
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Back Arrow Button
             IconButton(
                 onClick = onBack,
                 modifier = Modifier.padding(top = 8.dp)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(id = R.string.back_content_description),
+                    contentDescription = stringResource(
+                        id = R.string.back_content_description
+                    ),
                     tint = MaterialTheme.colorScheme.onSurface
                 )
             }
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Heading & Subtitle
             Text(
                 text = stringResource(id = R.string.create_account_title),
                 style = MaterialTheme.typography.headlineLarge.copy(
@@ -215,7 +231,6 @@ fun CreateAccountScreen(
 
             Spacer(modifier = Modifier.height(28.dp))
 
-            // Error Message Banner (if present)
             if (uiState.errorMessage != null) {
                 Text(
                     text = uiState.errorMessage,
@@ -225,7 +240,6 @@ fun CreateAccountScreen(
                 )
             }
 
-            // Full Name Label & Input
             Text(
                 text = stringResource(id = R.string.label_fullname),
                 style = MaterialTheme.typography.titleMedium.copy(
@@ -269,7 +283,6 @@ fun CreateAccountScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Email Label & Input
             Text(
                 text = stringResource(id = R.string.label_email),
                 style = MaterialTheme.typography.titleMedium.copy(
@@ -313,7 +326,6 @@ fun CreateAccountScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Password Label & Input
             Text(
                 text = stringResource(id = R.string.label_password),
                 style = MaterialTheme.typography.titleMedium.copy(
@@ -338,14 +350,22 @@ fun CreateAccountScreen(
                 trailingIcon = {
                     IconButton(onClick = onTogglePasswordVisibility) {
                         Icon(
-                            imageVector = if (uiState.isPasswordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            contentDescription = stringResource(id = R.string.toggle_password_visibility),
+                            imageVector = if (uiState.isPasswordVisible)
+                                Icons.Outlined.VisibilityOff
+                            else
+                                Icons.Outlined.Visibility,
+                            contentDescription = stringResource(
+                                id = R.string.toggle_password_visibility
+                            ),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 },
                 singleLine = true,
-                visualTransformation = if (uiState.isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                visualTransformation = if (uiState.isPasswordVisible)
+                    VisualTransformation.None
+                else
+                    PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Done
@@ -361,8 +381,8 @@ fun CreateAccountScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Password Length Requirement Indicator
             val isPasswordValid = uiState.password.length >= 8
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(start = 4.dp)
@@ -370,23 +390,33 @@ fun CreateAccountScreen(
                 Icon(
                     imageVector = Icons.Default.Check,
                     contentDescription = null,
-                    tint = if (isPasswordValid) MaterialTheme.colorScheme.primary else Color(0xFF94A3B8),
+                    tint = if (isPasswordValid)
+                        MaterialTheme.colorScheme.primary
+                    else
+                        Color(0xFF94A3B8),
                     modifier = Modifier.size(16.dp)
                 )
+
                 Spacer(modifier = Modifier.width(6.dp))
+
                 Text(
                     text = stringResource(id = R.string.password_hint_length),
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 14.sp,
-                        fontWeight = if (isPasswordValid) FontWeight.Bold else FontWeight.Normal
+                        fontWeight = if (isPasswordValid)
+                            FontWeight.Bold
+                        else
+                            FontWeight.Normal
                     ),
-                    color = if (isPasswordValid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (isPasswordValid)
+                        MaterialTheme.colorScheme.primary
+                    else
+                        MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Role Selection Label & Chips ("I am a")
             Text(
                 text = stringResource(id = R.string.label_iam_a),
                 style = MaterialTheme.typography.titleMedium.copy(
@@ -404,19 +434,23 @@ fun CreateAccountScreen(
                 AccountRoleChip(
                     role = AccountRole.PARENT,
                     selected = uiState.selectedRole == AccountRole.PARENT,
-                    onClick = { onRoleSelected(AccountRole.PARENT) }
+                    onClick = {
+                        onRoleSelected(AccountRole.PARENT)
+                    }
                 )
+
                 AccountRoleChip(
                     role = AccountRole.TEACHER,
                     selected = uiState.selectedRole == AccountRole.TEACHER,
-                    onClick = { onRoleSelected(AccountRole.TEACHER) }
+                    onClick = {
+                        onRoleSelected(AccountRole.TEACHER)
+                    }
                 )
             }
 
             Spacer(modifier = Modifier.weight(1f, fill = false))
             Spacer(modifier = Modifier.height(36.dp))
 
-            // Create Account Button
             Button(
                 onClick = onCreateAccount,
                 enabled = !uiState.isLoading,
@@ -428,7 +462,9 @@ fun CreateAccountScreen(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = Color.White
                 ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp)
+                elevation = ButtonDefaults.buttonElevation(
+                    defaultElevation = 4.dp
+                )
             ) {
                 if (uiState.isLoading) {
                     CircularProgressIndicator(
@@ -449,7 +485,6 @@ fun CreateAccountScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Terms & Privacy Policy Footer
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -459,10 +494,13 @@ fun CreateAccountScreen(
             ) {
                 Text(
                     text = stringResource(id = R.string.terms_prefix),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
+
                 Text(
                     text = stringResource(id = R.string.terms_label),
                     style = MaterialTheme.typography.bodyMedium.copy(
@@ -472,11 +510,15 @@ fun CreateAccountScreen(
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.clickable(onClick = onTermsClick)
                 )
+
                 Text(
                     text = stringResource(id = R.string.terms_and),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
                 Text(
                     text = stringResource(id = R.string.privacy_policy_label),
                     style = MaterialTheme.typography.bodyMedium.copy(
@@ -511,7 +553,10 @@ fun AccountRoleChip(
                 text = roleText,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 16.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                    fontWeight = if (selected)
+                        FontWeight.Bold
+                    else
+                        FontWeight.Medium
                 )
             )
         },

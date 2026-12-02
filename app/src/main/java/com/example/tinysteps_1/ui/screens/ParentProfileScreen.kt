@@ -1,10 +1,14 @@
+
 package com.example.tinysteps_1.ui.screens
 
 import android.net.Uri
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,77 +44,26 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
-
-data class ParentProfileUiState(
-    val parentId: String = "p1",
-    val fullName: String = "Huda Alharbi",
-    val email: String = "huda@email.com",
-    val photoUri: String? = null,
-    val isEmailVerified: Boolean = true,
-    val selectedRole: AccountRole = AccountRole.PARENT,
-    val linkedChildren: List<ChildUi> = listOf(
-        ChildUi("1", "Sara", "🐰"),
-        ChildUi("2", "Omar", "🐻")
-    ),
-    val isLoading: Boolean = false,
-    val errorMessage: String? = null
-)
-
-class ParentProfileViewModel : ViewModel() {
-    private val sampleLinkedChildren = listOf(
-        ChildUi("1", "Sara", "🐰"),
-        ChildUi("2", "Omar", "🐻")
-    )
-
-    var uiState by mutableStateOf(
-        ParentProfileUiState(
-            parentId = "p1",
-            fullName = "Huda Alharbi",
-            email = "huda@email.com",
-            photoUri = null,
-            isEmailVerified = true,
-            selectedRole = AccountRole.PARENT,
-            linkedChildren = sampleLinkedChildren
-        )
-    )
-        private set
-
-    fun onNameChange(newName: String) {
-        uiState = uiState.copy(fullName = newName, errorMessage = null)
-    }
-
-    fun onRoleSelected(role: AccountRole) {
-        uiState = uiState.copy(selectedRole = role)
-    }
-
-    fun onPhotoSelected(uriString: String) {
-        uiState = uiState.copy(photoUri = uriString)
-    }
-
-    fun validateAndSave(): Boolean {
-        if (uiState.fullName.isBlank()) {
-            uiState = uiState.copy(errorMessage = "Please enter your full name")
-            return false
-        }
-        return true
-    }
-}
+import com.example.tinysteps_1.ui.viewmodel.ParentProfileUiState
+import com.example.tinysteps_1.ui.viewmodel.ParentProfileViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ParentProfileRoute(
@@ -133,14 +86,14 @@ fun ParentProfileRoute(
         onNameChange = viewModel::onNameChange,
         onPhotoChange = {
             photoPickerLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                PickVisualMediaRequest(
+                    ActivityResultContracts.PickVisualMedia.ImageOnly
+                )
             )
         },
         onRoleSelected = viewModel::onRoleSelected,
         onSave = {
-            if (viewModel.validateAndSave()) {
-                onSaveSuccess()
-            }
+            viewModel.validateAndSave()
         },
         onChildrenClick = onChildrenClick,
         onBack = onBack,
@@ -173,7 +126,6 @@ fun ParentProfileScreen(
         ) {
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Header Bar: Back Arrow & Title
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -181,11 +133,15 @@ fun ParentProfileScreen(
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(id = R.string.back_content_description),
+                        contentDescription = stringResource(
+                            id = R.string.back_content_description
+                        ),
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
+
                 Spacer(modifier = Modifier.width(12.dp))
+
                 Text(
                     text = stringResource(id = R.string.profile_title),
                     style = MaterialTheme.typography.headlineMedium.copy(
@@ -198,7 +154,6 @@ fun ParentProfileScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Profile Avatar & Change Photo Button
             ProfileAvatar(
                 parentName = uiState.fullName,
                 photoUri = uiState.photoUri,
@@ -207,7 +162,6 @@ fun ParentProfileScreen(
 
             Spacer(modifier = Modifier.height(28.dp))
 
-            // Error Message (if any)
             if (uiState.errorMessage != null) {
                 Text(
                     text = uiState.errorMessage,
@@ -219,8 +173,19 @@ fun ParentProfileScreen(
                 )
             }
 
-            // Full Name Input
+            if (uiState.successMessage != null) {
+                Text(
+                    text = uiState.successMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                )
+            }
+
             Column(modifier = Modifier.fillMaxWidth()) {
+
                 Text(
                     text = stringResource(id = R.string.label_fullname),
                     style = MaterialTheme.typography.titleMedium.copy(
@@ -260,7 +225,6 @@ fun ParentProfileScreen(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                // Email Input (Read-only with Verified Badge)
                 Text(
                     text = stringResource(id = R.string.label_email),
                     style = MaterialTheme.typography.titleMedium.copy(
@@ -286,7 +250,9 @@ fun ParentProfileScreen(
                     trailingIcon = {
                         if (uiState.isEmailVerified) {
                             Text(
-                                text = stringResource(id = R.string.badge_verified),
+                                text = stringResource(
+                                    id = R.string.badge_verified
+                                ),
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
@@ -296,7 +262,10 @@ fun ParentProfileScreen(
                                     .padding(end = 8.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(Color(0xFFE8F5EE))
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .padding(
+                                        horizontal = 12.dp,
+                                        vertical = 6.dp
+                                    )
                             )
                         }
                     },
@@ -312,7 +281,6 @@ fun ParentProfileScreen(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                // Role Selection Label & Chips ("Role")
                 Text(
                     text = stringResource(id = R.string.label_role),
                     style = MaterialTheme.typography.titleMedium.copy(
@@ -330,18 +298,22 @@ fun ParentProfileScreen(
                     AccountRoleChip(
                         role = AccountRole.PARENT,
                         selected = uiState.selectedRole == AccountRole.PARENT,
-                        onClick = { onRoleSelected(AccountRole.PARENT) }
+                        onClick = {
+                            onRoleSelected(AccountRole.PARENT)
+                        }
                     )
+
                     AccountRoleChip(
                         role = AccountRole.TEACHER,
                         selected = uiState.selectedRole == AccountRole.TEACHER,
-                        onClick = { onRoleSelected(AccountRole.TEACHER) }
+                        onClick = {
+                            onRoleSelected(AccountRole.TEACHER)
+                        }
                     )
                 }
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // Linked Children Card
                 ProfileChildrenCard(
                     linkedChildren = uiState.linkedChildren,
                     onClick = onChildrenClick
@@ -352,7 +324,6 @@ fun ParentProfileScreen(
 
             Spacer(modifier = Modifier.weight(1f, fill = false))
 
-            // Save Changes Button
             Button(
                 onClick = onSave,
                 enabled = !uiState.isLoading,
@@ -364,7 +335,9 @@ fun ParentProfileScreen(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = Color.White
                 ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp)
+                elevation = ButtonDefaults.buttonElevation(
+                    defaultElevation = 4.dp
+                )
             ) {
                 if (uiState.isLoading) {
                     CircularProgressIndicator(
@@ -374,7 +347,9 @@ fun ParentProfileScreen(
                     )
                 } else {
                     Text(
-                        text = stringResource(id = R.string.btn_save_changes),
+                        text = stringResource(
+                            id = R.string.btn_save_changes
+                        ),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
@@ -395,6 +370,27 @@ fun ProfileAvatar(
     onPhotoChange: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+
+    val bitmap = produceState<Bitmap?>(
+        initialValue = null,
+        key1 = photoUri
+    ) {
+        value = if (photoUri == null) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver
+                        .openInputStream(Uri.parse(photoUri))
+                        ?.use { stream ->
+                            BitmapFactory.decodeStream(stream)
+                        }
+                }.getOrNull()
+            }
+        }
+    }.value
+
     val initial = parentName.firstOrNull()?.toString() ?: "H"
 
     Column(
@@ -402,7 +398,6 @@ fun ProfileAvatar(
         modifier = modifier
     ) {
         Box(contentAlignment = Alignment.BottomEnd) {
-            // Main Avatar Circle
             Box(
                 modifier = Modifier
                     .size(108.dp)
@@ -410,10 +405,12 @@ fun ProfileAvatar(
                     .background(Color(0xFFE8F5EE)),
                 contentAlignment = Alignment.Center
             ) {
-                if (photoUri != null) {
-                    Text(
-                        text = "📷",
-                        style = MaterialTheme.typography.headlineLarge.copy(fontSize = 48.sp)
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "Profile photo",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
                     )
                 } else {
                     Text(
@@ -427,7 +424,6 @@ fun ProfileAvatar(
                 }
             }
 
-            // Camera Badge Overlay
             Box(
                 modifier = Modifier
                     .size(34.dp)
@@ -438,7 +434,9 @@ fun ProfileAvatar(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.PhotoCamera,
-                    contentDescription = stringResource(id = R.string.btn_change_photo_text),
+                    contentDescription = stringResource(
+                        id = R.string.btn_change_photo_text
+                    ),
                     tint = Color.White,
                     modifier = Modifier.size(18.dp)
                 )
@@ -471,12 +469,17 @@ fun ProfileChildrenCard(
     val childrenText = if (linkedChildren.size == 1) {
         stringResource(id = R.string.linked_one_child)
     } else {
-        stringResource(id = R.string.linked_children_count, linkedChildren.size)
+        stringResource(
+            id = R.string.linked_children_count,
+            linkedChildren.size
+        )
     }
 
     Card(
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(
+            containerColor = Color.White
+        ),
         border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = modifier
@@ -489,7 +492,6 @@ fun ProfileChildrenCard(
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Icon Container Box
             Box(
                 modifier = Modifier
                     .size(48.dp)
@@ -507,7 +509,6 @@ fun ProfileChildrenCard(
 
             Spacer(modifier = Modifier.width(16.dp))
 
-            // Children count label
             Text(
                 text = childrenText,
                 style = MaterialTheme.typography.titleMedium.copy(
@@ -518,14 +519,19 @@ fun ProfileChildrenCard(
                 modifier = Modifier.weight(1f)
             )
 
-            // Children Avatars Stack
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 linkedChildren.forEach { child ->
-                    val avatarBgColor = if (child.avatarEmoji.contains("🐰") || child.name == "Sara") {
-                        Color(0xFFFEF3C7) // Light yellow
-                    } else {
-                        Color(0xFFDBEAFE) // Light blue
-                    }
+                    val avatarBgColor =
+                        if (
+                            child.avatarEmoji.contains("🐰") ||
+                            child.name == "Sara"
+                        ) {
+                            Color(0xFFFEF3C7)
+                        } else {
+                            Color(0xFFDBEAFE)
+                        }
 
                     Box(
                         modifier = Modifier
@@ -534,7 +540,10 @@ fun ProfileChildrenCard(
                             .background(avatarBgColor),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(text = child.avatarEmoji, fontSize = 18.sp)
+                        Text(
+                            text = child.avatarEmoji,
+                            fontSize = 18.sp
+                        )
                     }
                 }
             }

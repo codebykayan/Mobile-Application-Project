@@ -1,4 +1,5 @@
 
+
 package com.example.tinysteps_1.navigation
 
 import androidx.compose.runtime.Composable
@@ -11,6 +12,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.tinysteps_1.data.repository.AuthRepository
 import com.example.tinysteps_1.ui.screens.*
+import com.example.tinysteps_1.ui.viewmodel.SettingsViewModel
 
 object Routes {
     const val SPLASH = "splash"
@@ -56,13 +58,12 @@ fun AppNavigation(
         modifier = modifier
     ) {
 
-        // Splash - Check Firebase Authentication session
+        // Splash
         composable(Routes.SPLASH) {
             val authRepository = AuthRepository()
 
             SplashRoute(
                 onTimeout = {
-
                     val destination = when {
                         authRepository.currentUserId == null ->
                             Routes.ROLE_SELECTION
@@ -73,7 +74,6 @@ fun AppNavigation(
                         else ->
                             Routes.PARENT_HOME
                     }
-
 
                     navController.navigate(destination) {
                         popUpTo(Routes.SPLASH) {
@@ -358,9 +358,7 @@ fun AppNavigation(
 
             AddEditStepRoute(
                 taskId = taskId,
-                stepId = if (
-                    stepId.isNullOrBlank()
-                ) null else stepId,
+                stepId = if (stepId.isNullOrBlank()) null else stepId,
                 onSaveSuccess = {
                     navController.popBackStack()
                 },
