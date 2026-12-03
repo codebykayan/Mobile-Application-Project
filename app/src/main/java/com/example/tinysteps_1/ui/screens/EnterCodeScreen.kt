@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -91,7 +92,8 @@ data class EnterCodeUiState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val isConnected: Boolean = false,
-    val requestId: String? = null
+    val requestId: String? = null,
+    val linkedChildId: String? = null
 )
 
 class EnterCodeViewModel : ViewModel() {
@@ -145,7 +147,7 @@ class EnterCodeViewModel : ViewModel() {
         }
     }
 
-    // Listen for Firestore status changes. Approval is not child authorization yet.
+    // Observe approval and navigate only after the device-specific request is approved.
     private fun observeApproval(requestId: String) {
         viewModelScope.launch {
             try {
@@ -177,10 +179,10 @@ class EnterCodeViewModel : ViewModel() {
                                 )
                             }
                             "approved" -> {
-                                // Do not navigate until authorized child access is implemented.
                                 if (request.childId.isNotBlank() && request.parentId.isNotBlank()) {
                                     uiState = uiState.copy(
                                         isConnected = true,
+                                        linkedChildId = request.childId,
                                         errorMessage = null
                                     )
                                 } else {
@@ -222,6 +224,14 @@ fun EnterCodeRoute(
     modifier: Modifier = Modifier,
     viewModel: EnterCodeViewModel = viewModel()
 ) {
+    // Navigate only when the approved request belongs to this device and child.
+    val linkedChildId = viewModel.uiState.linkedChildId
+    LaunchedEffect(linkedChildId, viewModel.uiState.isConnected) {
+        if (viewModel.uiState.isConnected && !linkedChildId.isNullOrBlank()) {
+            onConnectSuccess(linkedChildId)
+        }
+    }
+
     EnterCodeScreen(
         uiState = viewModel.uiState,
         onDigitEntered = viewModel::onDigitEntered,
@@ -564,7 +574,6 @@ fun NumberKeypad(
             }
         }
 
-        // Bottom Row: Empty Spacer, "0", Delete Key
         Row(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
