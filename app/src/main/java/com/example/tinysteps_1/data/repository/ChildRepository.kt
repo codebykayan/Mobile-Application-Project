@@ -16,12 +16,19 @@ class ChildRepository {
     private val children = Firebase.firestore.collection("children")
 
     // Get the currently signed-in parent
+
     private fun currentParentId(): String {
-        return Firebase.auth.currentUser?.uid
+        val user = Firebase.auth.currentUser
             ?: throw IllegalStateException("Parent is not signed in")
+
+        check(!user.isAnonymous) {
+            "Child accounts cannot manage children"
+        }
+
+        return user.uid
     }
 
-    // Get all children belonging to the signed-in parent
+
     fun getChildren(parentId: String): Flow<List<Child>> {
         require(parentId == currentParentId()) {
             "Access denied: parent ID does not match"
@@ -32,10 +39,11 @@ class ChildRepository {
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects<Child>()
+                    .filter { !it.isArchived }
             }
     }
 
-    // Get one child
+
     suspend fun getChild(childId: String): Child? {
         val child = children.document(childId)
             .get()
@@ -51,7 +59,6 @@ class ChildRepository {
         return child
     }
 
-    // Add a new child
     suspend fun add(child: Child) {
         require(child.name.isNotBlank())
         require(child.age > 0)
@@ -62,28 +69,35 @@ class ChildRepository {
         document.set(
             child.copy(
                 childId = document.id,
-                parentId = parentId
+                parentId = parentId,
+                isArchived = false
             )
         ).await()
     }
 
     // Update child information
+
     suspend fun update(child: Child) {
         require(child.childId.isNotBlank())
         require(child.name.isNotBlank())
         require(child.age > 0)
 
-        val existingChild = getChild(child.childId)
+        getChild(child.childId)
             ?: throw IllegalStateException("Child not found")
 
         children.document(child.childId)
-            .set(
-                child.copy(parentId = existingChild.parentId)
+            .update(
+                mapOf(
+                    "name" to child.name,
+                    "age" to child.age,
+                    "avatarColor" to child.avatarColor,
+                    "favoriteColor" to child.favoriteColor
+                )
             )
             .await()
     }
 
-    // Update the child's favorite color
+
     suspend fun updateFavoriteColor(
         childId: String,
         color: Long
@@ -95,4 +109,23 @@ class ChildRepository {
             .update("favoriteColor", color)
             .await()
     }
+
+    suspend fun archiveChild(childId: String) {
+        require(childId.isNotBlank()) {
+            "Child ID is required"
+        }
+
+        val parentId = currentParentId()
+
+        val childRef = children.document(childId)
+        val child = childRef.get().await()
+            .toObject(Child::class.java)
+            ?: throw IllegalArgumentException("Child not found")
+
+        require(child.parentId == parentId) {
+            "You cannot archive another parent's child"
+        }
+        childRef.update("archived", true).await()
+    }
+
 }

@@ -36,4 +36,36 @@ class ParentRepository {
             .update("language", language)
             .await()
     }
+
+    // Update the parent's display name
+    suspend fun updateParent(
+        uid: String,
+        name: String
+    ) {
+        require(uid.isNotBlank()) {
+            "Parent ID is required"
+        }
+
+        val updatedName = name.trim()
+
+        require(updatedName.isNotBlank()) {
+            "Parent name cannot be empty"
+        }
+
+        parents.document(uid)
+            .update("name", updatedName)
+            .await()
+    }
+    suspend fun updateNotifications(
+        uid: String,
+        enabled: Boolean
+    ) {
+        require(uid.isNotBlank()) {
+            "Parent ID is required"
+        }
+
+        parents.document(uid)
+            .update("notificationsEnabled", enabled)
+            .await()
+    }
 }

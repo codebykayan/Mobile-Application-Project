@@ -5,5 +5,6 @@ data class Parent(
     val parentId: String = "",
     val name: String = "",
     val email: String = "",
-    val language: String = "en"
+    val language: String = "en",
+    val notificationsEnabled: Boolean = true
 )

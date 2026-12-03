@@ -1,25 +1,24 @@
 
 package com.example.tinysteps_1.data.repository
-
 import com.example.tinysteps_1.data.model.Parent
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.tasks.await
-
+import com.google.firebase.auth.EmailAuthProvider
+import com.example.tinysteps_1.data.model.Teacher
+import com.example.tinysteps_1.data.model.UserRole
+import com.google.firebase.firestore.firestore
 class AuthRepository {
 
     private val auth = Firebase.auth
     private val parentRepository = ParentRepository()
-
-    // Get the current Firebase user ID
+    private val teacherRepository = TeacherRepository()
     val currentUserId: String?
         get() = auth.currentUser?.uid
 
-    // Check whether the current user is anonymous
     val isAnonymous: Boolean
         get() = auth.currentUser?.isAnonymous == true
 
-    // Create or reuse an anonymous session for a child
     suspend fun signInAnonymously(): String {
         val existingUser = auth.currentUser
 
@@ -38,7 +37,6 @@ class AuthRepository {
             )
     }
 
-    // Create an account in Firebase Authentication
     suspend fun signUp(
         email: String,
         password: String
@@ -56,7 +54,6 @@ class AuthRepository {
             )
     }
 
-    // Register a parent and save their profile
     suspend fun registerParent(
         name: String,
         email: String,
@@ -64,7 +61,9 @@ class AuthRepository {
     ): String {
         require(name.isNotBlank())
         require(email.isNotBlank())
-        require(password.length >= 6)
+        require(password.length >= 8) {
+            "Password must be at least 8 characters"
+        }
 
         val uid = signUp(email, password)
 
@@ -88,7 +87,45 @@ class AuthRepository {
         return uid
     }
 
-    // Sign in with email and password
+    // Register a teacher and save their profile
+    suspend fun registerTeacher(
+        name: String,
+        email: String,
+        password: String
+    ): String {
+        require(name.isNotBlank()) {
+            "Teacher name is required"
+        }
+
+        require(email.isNotBlank()) {
+            "Email is required"
+        }
+
+        require(password.length >= 8) {
+            "Password must be at least 8 characters"
+        }
+
+        val uid = signUp(email, password)
+
+        val teacher = Teacher(
+            teacherId = uid,
+            name = name.trim(),
+            email = email.trim(),
+            language = "en"
+        )
+
+        try {
+            teacherRepository.createTeacher(teacher)
+        } catch (e: Exception) {
+            throw IllegalStateException(
+                "Account created, but teacher profile could not be saved. Please retry.",
+                e
+            )
+        }
+
+        return uid
+    }
+
     suspend fun signIn(
         email: String,
         password: String
@@ -106,7 +143,92 @@ class AuthRepository {
             )
     }
 
-    // Sign out from Firebase
+    suspend fun changePassword(
+        currentPassword: String,
+        newPassword: String
+    ) {
+        val user = auth.currentUser
+            ?: throw IllegalStateException("No user is signed in")
+
+        require(!user.isAnonymous) {
+            "Anonymous users cannot change their password here"
+        }
+
+        val email = user.email
+            ?: throw IllegalStateException("No email linked to this account")
+
+        require(currentPassword.isNotBlank()) {
+            "Current password is required"
+        }
+
+        require(newPassword.length >= 8) {
+            "New password must be at least 8 characters"
+        }
+
+        require(newPassword.any { it.isDigit() }) {
+            "New password must contain at least one number"
+        }
+
+        require(newPassword != currentPassword) {
+            "New password must be different from current password"
+        }
+
+        val credential = EmailAuthProvider.getCredential(
+            email,
+            currentPassword
+        )
+
+        user.reauthenticate(credential).await()
+
+        user.updatePassword(newPassword).await()
+    }
+
+
+
+    suspend fun getCurrentUserRole(): UserRole {
+        val user = auth.currentUser
+            ?: throw IllegalStateException("No user is signed in")
+
+        if (user.isAnonymous) {
+            return UserRole.CHILD
+        }
+
+        val db = Firebase.firestore
+        val uid = user.uid
+
+        val parentExists = db.collection("parents")
+            .document(uid)
+            .get()
+            .await()
+            .exists()
+
+        val teacherExists = db.collection("teachers")
+            .document(uid)
+            .get()
+            .await()
+            .exists()
+
+        check(!(parentExists && teacherExists)) {
+            "Account has conflicting roles"
+        }
+
+        return when {
+            parentExists -> UserRole.PARENT
+            teacherExists -> UserRole.TEACHER
+            else -> UserRole.INCOMPLETE
+        }
+    }
+
+    suspend fun resetPassword(email: String) {
+        val trimmedEmail = email.trim()
+
+        require(trimmedEmail.isNotBlank()) {
+            "Email is required"
+        }
+
+        auth.sendPasswordResetEmail(trimmedEmail).await()
+    }
+
     fun signOut() {
         auth.signOut()
     }

@@ -7,5 +7,6 @@ data class Child(
     val name: String = "",
     val age: Int = 0,
     val avatarColor: Long = 0xFFFFE3A3,
-    val favoriteColor: Long = 0xFF25844F
+    val favoriteColor: Long = 0xFF2563EBL,
+    val isArchived: Boolean = false
 )
