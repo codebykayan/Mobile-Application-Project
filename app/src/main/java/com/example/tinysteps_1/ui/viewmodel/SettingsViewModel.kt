@@ -1,9 +1,10 @@
 
+
 package com.example.tinysteps_1.ui.viewmodel
 
 import android.app.Application
-import android.os.Build
 import android.app.LocaleManager
+import android.os.Build
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.AndroidViewModel
@@ -18,11 +19,11 @@ enum class AppLanguage {
 }
 
 data class SettingsUiState(
-    val parentName: String = "Huda Alharbi",
+    val parentName: String = "",
     val notificationsEnabled: Boolean = true,
     val selectedLanguage: AppLanguage = AppLanguage.EN,
     val selectedTab: ParentTab = ParentTab.SETTINGS,
-    val isLoading: Boolean = false,
+    val isLoading: Boolean = true,
     val errorMessage: String? = null
 )
 
@@ -37,10 +38,79 @@ class SettingsViewModel(application: Application) :
     )
         private set
 
+    init {
+        loadParentSettings()
+    }
+
+    private fun loadParentSettings() {
+        viewModelScope.launch {
+            try {
+                val uid = authRepository.currentUserId
+
+                if (uid == null || authRepository.isAnonymous) {
+                    uiState.value = uiState.value.copy(
+                        isLoading = false,
+                        errorMessage = "No signed-in parent found"
+                    )
+                    return@launch
+                }
+
+                parentRepository.getParent(uid).collect { parent ->
+
+                    if (parent != null) {
+                        val language = if (parent.language == "ar") {
+                            AppLanguage.AR
+                        } else {
+                            AppLanguage.EN
+                        }
+
+                        uiState.value = uiState.value.copy(
+                            parentName = parent.name,
+                            notificationsEnabled =
+                                parent.notificationsEnabled,
+                            selectedLanguage = language,
+                            isLoading = false
+                        )
+
+                        applyAppLanguage(language)
+                    } else {
+                        uiState.value = uiState.value.copy(
+                            isLoading = false,
+                            errorMessage = "Parent profile not found"
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                uiState.value = uiState.value.copy(
+                    isLoading = false,
+                    errorMessage = e.localizedMessage
+                        ?: "Could not load settings"
+                )
+            }
+        }
+    }
+
     fun onNotificationsChange(enabled: Boolean) {
         uiState.value = uiState.value.copy(
-            notificationsEnabled = enabled
+            notificationsEnabled = enabled,
+            errorMessage = null
         )
+
+        viewModelScope.launch {
+            try {
+                val uid = authRepository.currentUserId
+
+                if (uid != null && !authRepository.isAnonymous) {
+                    parentRepository.updateNotifications(uid, enabled)
+                }
+            } catch (e: Exception) {
+                uiState.value = uiState.value.copy(
+                    notificationsEnabled = !enabled,
+                    errorMessage = e.localizedMessage
+                        ?: "Could not update notifications"
+                )
+            }
+        }
     }
 
     fun onLanguageSelected(language: AppLanguage) {
@@ -54,18 +124,7 @@ class SettingsViewModel(application: Application) :
             errorMessage = null
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val localeManager =
-                getApplication<Application>()
-                    .getSystemService(LocaleManager::class.java)
-
-            localeManager.applicationLocales =
-                android.os.LocaleList.forLanguageTags(languageCode)
-        } else {
-            AppCompatDelegate.setApplicationLocales(
-                LocaleListCompat.forLanguageTags(languageCode)
-            )
-        }
+        applyAppLanguage(language)
 
         viewModelScope.launch {
             try {
@@ -80,6 +139,26 @@ class SettingsViewModel(application: Application) :
                         ?: "Could not update language"
                 )
             }
+        }
+    }
+
+    private fun applyAppLanguage(language: AppLanguage) {
+        val languageCode = when (language) {
+            AppLanguage.EN -> "en"
+            AppLanguage.AR -> "ar"
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val localeManager =
+                getApplication<Application>()
+                    .getSystemService(LocaleManager::class.java)
+
+            localeManager?.applicationLocales =
+                android.os.LocaleList.forLanguageTags(languageCode)
+        } else {
+            AppCompatDelegate.setApplicationLocales(
+                LocaleListCompat.forLanguageTags(languageCode)
+            )
         }
     }
 

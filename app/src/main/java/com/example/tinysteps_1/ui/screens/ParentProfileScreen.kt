@@ -1,9 +1,9 @@
 
 package com.example.tinysteps_1.ui.screens
 
-import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -93,7 +93,9 @@ fun ParentProfileRoute(
         },
         onRoleSelected = viewModel::onRoleSelected,
         onSave = {
-            viewModel.validateAndSave()
+            viewModel.validateAndSave(
+                onSuccess = onSaveSuccess
+            )
         },
         onChildrenClick = onChildrenClick,
         onBack = onBack,
@@ -564,7 +566,8 @@ private fun ParentProfileDefaultPreview() {
                 linkedChildren = listOf(
                     ChildUi("1", "Sara", "🐰"),
                     ChildUi("2", "Omar", "🐻")
-                )
+                ),
+                isLoading = false
             ),
             onNameChange = {},
             onPhotoChange = {},
@@ -586,10 +589,8 @@ private fun ParentProfileTeacherRolePreview() {
                 email = "huda@email.com",
                 isEmailVerified = true,
                 selectedRole = AccountRole.TEACHER,
-                linkedChildren = listOf(
-                    ChildUi("1", "Sara", "🐰"),
-                    ChildUi("2", "Omar", "🐻")
-                )
+                linkedChildren = emptyList(),
+                isLoading = false
             ),
             onNameChange = {},
             onPhotoChange = {},
@@ -608,8 +609,9 @@ private fun ParentProfileValidationErrorPreview() {
         ParentProfileScreen(
             uiState = ParentProfileUiState(
                 fullName = "",
-                email = "huda@email.com",
-                errorMessage = "Please enter your full name"
+                email = "",
+                errorMessage = "Please enter your full name.",
+                isLoading = false
             ),
             onNameChange = {},
             onPhotoChange = {},

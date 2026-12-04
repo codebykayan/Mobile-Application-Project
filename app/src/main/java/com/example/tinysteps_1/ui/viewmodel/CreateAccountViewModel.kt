@@ -1,5 +1,4 @@
 
-
 package com.example.tinysteps_1.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
@@ -32,6 +31,8 @@ class CreateAccountViewModel : ViewModel() {
         password: String,
         role: String
     ) {
+        if (_uiState.value.isLoading) return
+
         if (name.isBlank()) {
             showError("Please enter your full name")
             return
@@ -53,20 +54,22 @@ class CreateAccountViewModel : ViewModel() {
             )
 
             try {
-                when (role) {
+                when (role.trim().uppercase()) {
+
                     "PARENT" -> {
                         authRepository.registerParent(
-                            name,
-                            email,
-                            password
+                            name = name.trim(),
+                            email = email.trim(),
+                            password = password
                         )
                     }
 
                     "TEACHER" -> {
-                        showError(
-                            "Teacher registration will be available soon."
+                        authRepository.registerTeacher(
+                            name = name.trim(),
+                            email = email.trim(),
+                            password = password
                         )
-                        return@launch
                     }
 
                     else -> {

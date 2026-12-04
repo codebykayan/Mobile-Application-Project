@@ -1,4 +1,4 @@
-
+﻿
 package com.example.tinysteps_1.ui.screens
 
 import android.widget.Toast
@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.model.UserRole
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
 import com.example.tinysteps_1.ui.viewmodel.SignInViewModel
 
@@ -44,28 +45,43 @@ data class SignInUiState(
     val rememberMe: Boolean = false,
     val isPasswordVisible: Boolean = false,
     val isLoading: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val successMessage: String? = null
 )
 
 @Composable
 fun SignInRoute(
-    onSignInSuccess: () -> Unit,
+    onSignInSuccess: (UserRole) -> Unit,
     onCreateAccount: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
-    var rememberMe by rememberSaveable { mutableStateOf(false) }
-    var isPasswordVisible by rememberSaveable { mutableStateOf(false) }
-
     val signInViewModel: SignInViewModel = viewModel()
+
+    var email by rememberSaveable {
+        mutableStateOf(signInViewModel.getRememberedEmail())
+    }
+
+    var password by rememberSaveable {
+        mutableStateOf("")
+    }
+
+    var rememberMe by rememberSaveable {
+        mutableStateOf(signInViewModel.isRememberMeEnabled())
+    }
+
+    var isPasswordVisible by rememberSaveable {
+        mutableStateOf(false)
+    }
+
     val viewModelState by signInViewModel.uiState.collectAsState()
     val context = LocalContext.current
 
-    LaunchedEffect(viewModelState.isSuccess) {
-        if (viewModelState.isSuccess) {
-            onSignInSuccess()
+    LaunchedEffect(viewModelState.isSuccess, viewModelState.userRole) {
+        val role = viewModelState.userRole
+
+        if (viewModelState.isSuccess && role != null) {
+            onSignInSuccess(role)
         }
     }
 
@@ -76,11 +92,20 @@ fun SignInRoute(
             rememberMe = rememberMe,
             isPasswordVisible = isPasswordVisible,
             isLoading = viewModelState.isLoading,
-            errorMessage = viewModelState.errorMessage
+            errorMessage = viewModelState.errorMessage,
+            successMessage = viewModelState.successMessage
         ),
-        onEmailChange = { email = it },
-        onPasswordChange = { password = it },
-        onRememberMeChange = { rememberMe = it },
+        onEmailChange = {
+            email = it
+            signInViewModel.updateEmail(it)
+        },
+        onPasswordChange = {
+            password = it
+        },
+        onRememberMeChange = {
+            rememberMe = it
+            signInViewModel.setRememberMe(it, email)
+        },
         onTogglePasswordVisibility = {
             isPasswordVisible = !isPasswordVisible
         },
@@ -95,11 +120,7 @@ fun SignInRoute(
             ).show()
         },
         onForgotPassword = {
-            Toast.makeText(
-                context,
-                "Forgot Password is not implemented yet",
-                Toast.LENGTH_SHORT
-            ).show()
+            signInViewModel.resetPassword(email)
         },
         onCreateAccount = onCreateAccount,
         onBack = onBack,
@@ -140,7 +161,9 @@ fun SignInScreen(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(id = R.string.back_content_description),
+                    contentDescription = stringResource(
+                        id = R.string.back_content_description
+                    ),
                     tint = MaterialTheme.colorScheme.onSurface
                 )
             }
@@ -161,8 +184,7 @@ fun SignInScreen(
             Text(
                 text = stringResource(id = R.string.signin_subtitle),
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Normal
+                    fontSize = 16.sp
                 ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -174,6 +196,15 @@ fun SignInScreen(
                     text = uiState.errorMessage,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+            }
+
+            if (uiState.successMessage != null) {
+                Text(
+                    text = uiState.successMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF2E7D32),
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
             }
@@ -245,10 +276,11 @@ fun SignInScreen(
                 trailingIcon = {
                     IconButton(onClick = onTogglePasswordVisibility) {
                         Icon(
-                            imageVector = if (uiState.isPasswordVisible)
+                            imageVector = if (uiState.isPasswordVisible) {
                                 Icons.Outlined.VisibilityOff
-                            else
-                                Icons.Outlined.Visibility,
+                            } else {
+                                Icons.Outlined.Visibility
+                            },
                             contentDescription = stringResource(
                                 id = R.string.toggle_password_visibility
                             ),
@@ -257,10 +289,11 @@ fun SignInScreen(
                     }
                 },
                 singleLine = true,
-                visualTransformation = if (uiState.isPasswordVisible)
+                visualTransformation = if (uiState.isPasswordVisible) {
                     VisualTransformation.None
-                else
-                    PasswordVisualTransformation(),
+                } else {
+                    PasswordVisualTransformation()
+                },
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Done
@@ -316,7 +349,10 @@ fun SignInScreen(
                         fontWeight = FontWeight.Bold
                     ),
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable(onClick = onForgotPassword)
+                    modifier = Modifier.clickable(
+                        enabled = !uiState.isLoading,
+                        onClick = onForgotPassword
+                    )
                 )
             }
 
@@ -354,7 +390,7 @@ fun SignInScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -364,6 +400,7 @@ fun SignInScreen(
                     modifier = Modifier.weight(1f),
                     color = Color(0xFFE2E8F0)
                 )
+
                 Text(
                     text = stringResource(id = R.string.divider_or),
                     style = MaterialTheme.typography.bodyMedium.copy(
@@ -372,6 +409,7 @@ fun SignInScreen(
                     color = Color(0xFF94A3B8),
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
+
                 HorizontalDivider(
                     modifier = Modifier.weight(1f),
                     color = Color(0xFFE2E8F0)
@@ -403,7 +441,9 @@ fun SignInScreen(
                         ),
                         color = Color(0xFF4285F4)
                     )
+
                     Spacer(modifier = Modifier.width(12.dp))
+
                     Text(
                         text = stringResource(id = R.string.btn_continue_google),
                         style = MaterialTheme.typography.titleMedium.copy(

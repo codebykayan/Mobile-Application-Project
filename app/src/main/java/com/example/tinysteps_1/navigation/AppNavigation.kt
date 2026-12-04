@@ -1,6 +1,6 @@
-
-
+﻿
 package com.example.tinysteps_1.navigation
+
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -879,3 +879,4 @@ private fun NavHostController.navigateToParentTab(tab: ParentTab) {
         restoreState = true
     }
 }
+
