@@ -1,14 +1,14 @@
+
 package com.example.tinysteps_1.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,9 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
@@ -55,41 +53,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
-
-enum class AppLanguage {
-    EN,
-    AR
-}
-
-data class SettingsUiState(
-    val parentName: String = "Huda Alharbi",
-    val notificationsEnabled: Boolean = true,
-    val selectedLanguage: AppLanguage = AppLanguage.EN,
-    val selectedTab: ParentTab = ParentTab.SETTINGS,
-    val isLoading: Boolean = false,
-    val errorMessage: String? = null
-)
-
-class SettingsViewModel : ViewModel() {
-    var uiState by mutableStateOf(SettingsUiState())
-        private set
-
-    fun onNotificationsChange(enabled: Boolean) {
-        uiState = uiState.copy(notificationsEnabled = enabled)
-    }
-
-    fun onLanguageSelected(language: AppLanguage) {
-        uiState = uiState.copy(selectedLanguage = language)
-    }
-
-    fun onTabSelected(tab: ParentTab) {
-        uiState = uiState.copy(selectedTab = tab)
-    }
-}
+import com.example.tinysteps_1.ui.viewmodel.AppLanguage
+import com.example.tinysteps_1.ui.viewmodel.SettingsUiState
+import com.example.tinysteps_1.ui.viewmodel.SettingsViewModel
 
 @Composable
 fun SettingsRoute(
@@ -104,7 +73,7 @@ fun SettingsRoute(
     viewModel: SettingsViewModel = viewModel()
 ) {
     SettingsScreen(
-        uiState = viewModel.uiState,
+        uiState = viewModel.uiState.value,
         onNotificationsChange = viewModel::onNotificationsChange,
         onLanguageSelected = viewModel::onLanguageSelected,
         onProfileClick = onProfileClick,
@@ -135,14 +104,25 @@ fun SettingsScreen(
     onTabSelected: (ParentTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var showSignOutDialog by remember { mutableStateOf(false) }
+    var showSignOutDialog by remember {
+        mutableStateOf(false)
+    }
 
-    // Sign Out Confirmation Dialog
     if (showSignOutDialog) {
         AlertDialog(
-            onDismissRequest = { showSignOutDialog = false },
-            title = { Text(text = stringResource(id = R.string.dialog_signout_title)) },
-            text = { Text(text = stringResource(id = R.string.dialog_signout_msg)) },
+            onDismissRequest = {
+                showSignOutDialog = false
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.dialog_signout_title)
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.dialog_signout_msg)
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -151,15 +131,21 @@ fun SettingsScreen(
                     }
                 ) {
                     Text(
-                        text = stringResource(id = R.string.label_sign_out),
+                        text = stringResource(R.string.label_sign_out),
                         color = Color(0xFFDC2626),
                         fontWeight = FontWeight.Bold
                     )
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showSignOutDialog = false }) {
-                    Text(text = stringResource(id = R.string.btn_cancel))
+                TextButton(
+                    onClick = {
+                        showSignOutDialog = false
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.btn_cancel)
+                    )
                 }
             }
         )
@@ -175,6 +161,7 @@ fun SettingsScreen(
             )
         }
     ) { innerPadding ->
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -193,11 +180,12 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     item {
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(
+                            modifier = Modifier.height(16.dp)
+                        )
 
-                        // Title: Settings
                         Text(
-                            text = stringResource(id = R.string.settings_title),
+                            text = stringResource(R.string.settings_title),
                             style = MaterialTheme.typography.headlineMedium.copy(
                                 fontSize = 32.sp,
                                 fontWeight = FontWeight.Bold
@@ -205,21 +193,43 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
 
-                        Spacer(modifier = Modifier.height(20.dp))
+                        Spacer(
+                            modifier = Modifier.height(16.dp)
+                        )
 
-                        // Section 1: Profile Card
+                        // Settings Error Message
+                        uiState.errorMessage
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { error ->
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.errorContainer
+                                    )
+                                ) {
+                                    Text(
+                                        text = error,
+                                        modifier = Modifier.padding(12.dp),
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                            }
+
                         SettingsProfileCard(
                             parentName = uiState.parentName,
                             onClick = onProfileClick
                         )
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(
+                            modifier = Modifier.height(16.dp)
+                        )
 
-                        // Section 2: Account & Preferences Card (Notifications, Language, Change Password)
                         SettingsSection {
-                            // Notifications Row
+
                             SettingsRow(
-                                title = stringResource(id = R.string.label_notifications),
+                                title = stringResource(R.string.label_notifications),
                                 icon = Icons.Outlined.Notifications,
                                 trailingContent = {
                                     Switch(
@@ -235,11 +245,13 @@ fun SettingsScreen(
                                 }
                             )
 
-                            HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
+                            HorizontalDivider(
+                                color = Color(0xFFF1F5F9),
+                                thickness = 1.dp
+                            )
 
-                            // Language Row
                             SettingsRow(
-                                title = stringResource(id = R.string.label_language),
+                                title = stringResource(R.string.label_language),
                                 icon = Icons.Outlined.Language,
                                 trailingContent = {
                                     LanguageSelector(
@@ -249,62 +261,74 @@ fun SettingsScreen(
                                 }
                             )
 
-                            HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
+                            HorizontalDivider(
+                                color = Color(0xFFF1F5F9),
+                                thickness = 1.dp
+                            )
 
-                            // Change Password Row
                             SettingsRow(
-                                title = stringResource(id = R.string.label_change_password),
+                                title = stringResource(R.string.label_change_password),
                                 icon = Icons.Outlined.Lock,
                                 onClick = onChangePassword
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(
+                            modifier = Modifier.height(16.dp)
+                        )
 
-                        // Section 3: Management & Support Card (Manage Children, Link Device, Help & Support)
                         SettingsSection {
-                            // Manage Children Row
+
                             SettingsRow(
-                                title = stringResource(id = R.string.label_manage_children),
+                                title = stringResource(R.string.label_manage_children),
                                 icon = Icons.Outlined.People,
                                 onClick = onManageChildren
                             )
 
-                            HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
+                            HorizontalDivider(
+                                color = Color(0xFFF1F5F9),
+                                thickness = 1.dp
+                            )
 
-                            // Link Device Row
                             SettingsRow(
-                                title = stringResource(id = R.string.label_link_child_device),
+                                title = stringResource(R.string.label_link_child_device),
                                 icon = Icons.Outlined.Link,
                                 onClick = onLinkDevice
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(
+                            modifier = Modifier.height(16.dp)
+                        )
 
-                        // Section 4: Account Actions Card (Switch Account, Sign Out)
                         SettingsSection {
-                            // Switch Account Row
+
                             SettingsRow(
-                                title = stringResource(id = R.string.label_switch_account),
+                                title = stringResource(R.string.label_switch_account),
                                 icon = Icons.Outlined.People,
                                 onClick = onSwitchAccount
                             )
 
-                            HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
+                            HorizontalDivider(
+                                color = Color(0xFFF1F5F9),
+                                thickness = 1.dp
+                            )
 
-                            // Sign Out Row (Red Text & Icon)
                             SettingsRow(
-                                title = stringResource(id = R.string.label_sign_out),
+                                title = stringResource(R.string.label_sign_out),
                                 icon = Icons.AutoMirrored.Outlined.Logout,
                                 iconTint = Color(0xFFDC2626),
                                 iconBg = Color(0xFFFEF2F2),
                                 textColor = Color(0xFFDC2626),
-                                onClick = { showSignOutDialog = true }
+                                onClick = {
+                                    showSignOutDialog = true
+                                }
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(32.dp))
+                        Spacer(
+                            modifier = Modifier.height(32.dp)
+                        )
                     }
                 }
             }
@@ -322,7 +346,9 @@ fun SettingsProfileCard(
 
     Card(
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(
+            containerColor = Color.White
+        ),
         border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = modifier
@@ -335,7 +361,6 @@ fun SettingsProfileCard(
                 .padding(18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Initial Avatar Circle
             Box(
                 modifier = Modifier
                     .size(56.dp)
@@ -353,9 +378,10 @@ fun SettingsProfileCard(
                 )
             }
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(
+                modifier = Modifier.width(16.dp)
+            )
 
-            // Parent Name & Subtitle
             Column(
                 modifier = Modifier.weight(1f)
             ) {
@@ -367,17 +393,24 @@ fun SettingsProfileCard(
                     ),
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+
+                Spacer(
+                    modifier = Modifier.height(2.dp)
+                )
+
                 Text(
-                    text = stringResource(id = R.string.label_view_profile),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                    text = stringResource(R.string.label_view_profile),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(
+                modifier = Modifier.width(8.dp)
+            )
 
-            // Right Chevron
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
@@ -395,7 +428,9 @@ fun SettingsSection(
 ) {
     Card(
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(
+            containerColor = Color.White
+        ),
         border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = modifier.fillMaxWidth()
@@ -434,7 +469,6 @@ fun SettingsRow(
         modifier = rowModifier,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Icon Container Box
         Box(
             modifier = Modifier
                 .size(44.dp)
@@ -450,9 +484,10 @@ fun SettingsRow(
             )
         }
 
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(
+            modifier = Modifier.width(14.dp)
+        )
 
-        // Title
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium.copy(
@@ -463,7 +498,6 @@ fun SettingsRow(
             modifier = Modifier.weight(1f)
         )
 
-        // Trailing Content or Default Chevron
         if (trailingContent != null) {
             trailingContent()
         } else if (onClick != null) {
@@ -490,41 +524,71 @@ fun LanguageSelector(
             .padding(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // EN Option
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(10.dp))
-                .background(if (selectedLanguage == AppLanguage.EN) Color.White else Color.Transparent)
-                .clickable { onLanguageSelected(AppLanguage.EN) }
+                .background(
+                    if (selectedLanguage == AppLanguage.EN) {
+                        Color.White
+                    } else {
+                        Color.Transparent
+                    }
+                )
+                .clickable {
+                    onLanguageSelected(AppLanguage.EN)
+                }
                 .padding(horizontal = 14.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = stringResource(id = R.string.lang_en),
+                text = stringResource(R.string.lang_en),
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 14.sp,
-                    fontWeight = if (selectedLanguage == AppLanguage.EN) FontWeight.Bold else FontWeight.Medium
+                    fontWeight = if (selectedLanguage == AppLanguage.EN) {
+                        FontWeight.Bold
+                    } else {
+                        FontWeight.Medium
+                    }
                 ),
-                color = if (selectedLanguage == AppLanguage.EN) MaterialTheme.colorScheme.primary else Color(0xFF5B6474)
+                color = if (selectedLanguage == AppLanguage.EN) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    Color(0xFF5B6474)
+                }
             )
         }
 
-        // Arabic Option
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(10.dp))
-                .background(if (selectedLanguage == AppLanguage.AR) Color.White else Color.Transparent)
-                .clickable { onLanguageSelected(AppLanguage.AR) }
+                .background(
+                    if (selectedLanguage == AppLanguage.AR) {
+                        Color.White
+                    } else {
+                        Color.Transparent
+                    }
+                )
+                .clickable {
+                    onLanguageSelected(AppLanguage.AR)
+                }
                 .padding(horizontal = 14.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = stringResource(id = R.string.lang_ar),
+                text = stringResource(R.string.lang_ar),
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 14.sp,
-                    fontWeight = if (selectedLanguage == AppLanguage.AR) FontWeight.Bold else FontWeight.Medium
+                    fontWeight = if (selectedLanguage == AppLanguage.AR) {
+                        FontWeight.Bold
+                    } else {
+                        FontWeight.Medium
+                    }
                 ),
-                color = if (selectedLanguage == AppLanguage.AR) MaterialTheme.colorScheme.primary else Color(0xFF5B6474)
+                color = if (selectedLanguage == AppLanguage.AR) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    Color(0xFF5B6474)
+                }
             )
         }
     }

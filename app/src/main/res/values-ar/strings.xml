@@ -1,161 +1,332 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">TinySteps</string>
-    <string name="app_title">TinySteps</string>
-    <string name="tagline">خطوة بخطوة نحو الهدف.</string>
-    <string name="role_selection_heading">من يستخدم التطبيق؟</string>
-    <string name="parent_role_title">ولي الأمر / المعلم</string>
-    <string name="parent_role_subtitle">إنشاء المهام وإسنادها ومتابعتها</string>
-    <string name="child_role_title">الطفل</string>
-    <string name="child_role_subtitle">عرض وإنجاز مهامي</string>
-    <string name="continue_button">متابعة</string>
-    <string name="language_switcher">English</string>
+    <string name="splash_title">TinySteps</string>
+    <string name="splash_tagline">خطوة صغيرة في كل مرة.</string>
+    <string name="splash_target_audience">للآباء والمعلمين والأطفال من عمر 7 إلى 12 سنة</string>
+    <string name="logo_content_description">شعار TinySteps</string>
 
-    <!-- Parent Auth -->
-    <string name="welcome_back_parent">مرحباً بعودتك</string>
-    <string name="create_parent_account">إنشاء حساب ولي أمر</string>
-    <string name="signup_subtitle">أنشئ حساباً للبدء في إضافة وإدارة المهام</string>
-    <string name="login_subtitle">سجّل الدخول لمتابعة وإدارة مهام عائلتك</string>
-    <string name="email_label">البريد الإلكتروني</string>
-    <string name="email_placeholder">parent@example.com</string>
-    <string name="password_label">كلمة المرور</string>
-    <string name="confirm_password_label">تأكيد كلمة المرور</string>
-    <string name="login_button">تسجيل الدخول</string>
-    <string name="signup_button">إنشاء حساب</string>
-    <string name="demo_mode_button">المتابعة بالوضع التجريبي</string>
-    <string name="no_account_prompt">ليس لديك حساب؟</string>
-    <string name="has_account_prompt">لديك حساب بالفعل؟</string>
-    <string name="remember_me">تذكرني على هذا الجهاز</string>
+    <!-- Role Selection -->
+    <string name="role_selection_heading">من يستخدم TinySteps؟</string>
+    <string name="role_parent_title">ولي الأمر / المعلم</string>
+    <string name="role_parent_subtitle">إنشاء المهام وإسنادها ومتابعتها</string>
+    <string name="role_child_title">الطفل</string>
+    <string name="role_child_subtitle">عرض مهامي وإنجازها</string>
+    <string name="btn_continue">متابعة</string>
+    <string name="btn_try_demo">تريد إلقاء نظرة؟ جرّب الوضع التجريبي</string>
 
-    <!-- Validation Errors -->
-    <string name="error_invalid_email">يرجى إدخال عنوان بريد إلكتروني صحيح</string>
-    <string name="error_password_too_short">يجب أن تتكون كلمة المرور من 6 أحرف على الأقل</string>
-    <string name="error_passwords_do_not_match">كلمتا المرور غير متطابقتين</string>
+    <!-- Sign In -->
+    <string name="signin_heading">مرحباً بعودتك!</string>
+    <string name="signin_subtitle">سجّل الدخول لإدارة مهام أطفالك.</string>
+    <string name="label_email">البريد الإلكتروني</string>
+    <string name="hint_email">huda@email.com</string>
+    <string name="label_password">كلمة المرور</string>
+    <string name="remember_me">تذكرني</string>
+    <string name="forgot_password">هل نسيت كلمة المرور؟</string>
+    <string name="btn_signin">تسجيل الدخول</string>
+    <string name="divider_or">أو</string>
+    <string name="btn_continue_google">المتابعة باستخدام Google</string>
+    <string name="new_to_tinysteps">جديد في TinySteps؟</string>
+    <string name="create_account">إنشاء حساب</string>
+    <string name="back_content_description">رجوع</string>
     <string name="toggle_password_visibility">إظهار أو إخفاء كلمة المرور</string>
 
-    <!-- Parent Profile -->
-    <string name="title_parent_profile">الملف الشخصي لولي الأمر</string>
-    <string name="section_account_info">معلومات الحساب</string>
-    <string name="parent_name_label">الاسم</string>
-    <string name="section_change_password">تغيير كلمة المرور</string>
-    <string name="label_current_password">كلمة المرور الحالية</string>
-    <string name="label_new_password">كلمة المرور الجديدة</string>
-    <string name="label_confirm_new_password">تأكيد كلمة المرور الجديدة</string>
-    <string name="button_update_password">تحديث كلمة المرور</string>
-    <string name="section_language">اللغة</string>
-    <string name="button_switch_account">تبديل الحساب</string>
-    <string name="button_log_out">تسجيل الخروج</string>
-
-    <!-- Choose Child & Child Pairing -->
-    <string name="who_are_you">من أنت؟</string>
-    <string name="tap_your_picture">اضغط على صورتك</string>
-    <string name="lets_go">هيا بنا!</string>
-    <string name="lets_go_name">هيا بنا يا %1$s!</string>
-    <string name="years_old">%1$d سنوات</string>
-    <string name="connect_my_account">+ ربط حسابي</string>
-    <string name="connect_device_title">ربط جهازك</string>
-    <string name="pairing_subtitle">أدخل رمز الربط المكون من 6 أرقام والمزود من ولي الأمر أو المعلم.</string>
-    <string name="pairing_code_label">رمز الربط</string>
-    <string name="connect_button">ربط</string>
-    <string name="switch_child">تبديل الطفل</string>
+    <!-- Create Account -->
+    <string name="create_account_title">أنشئ حسابك</string>
+    <string name="create_account_subtitle">لن يستغرق الأمر أكثر من دقيقة.</string>
+    <string name="label_fullname">الاسم الكامل</string>
+    <string name="hint_fullname">هدى الحربي</string>
+    <string name="password_hint_length">8 أحرف على الأقل</string>
+    <string name="label_iam_a">أنا</string>
+    <string name="role_parent_chip">ولي أمر</string>
+    <string name="role_teacher_chip">معلم</string>
+    <string name="btn_create_account">إنشاء حساب</string>
+    <string name="terms_prefix">بالمتابعة، فإنك توافق على </string>
+    <string name="terms_label">الشروط</string>
+    <string name="terms_and"> و</string>
+    <string name="privacy_policy_label">سياسة الخصوصية.</string>
 
     <!-- Parent Home -->
-    <string name="good_morning">صباح الخير، %1$s</string>
-    <string name="lets_take_small_steps">خطوة بخطوة نحو الهدف.</string>
-    <string name="active_tasks">المهام النشطة</string>
-    <string name="completed_summary">المكتملة</string>
-    <string name="children_title">الأطفال</string>
-    <string name="add_child_button">+ إضافة طفل</string>
+    <string name="greeting_huda">صباح الخير، هدى</string>
+    <string name="home_heading">خطوة بخطوة نحو الهدف.</string>
+    <string name="active_tasks_label">المهام النشطة</string>
+    <string name="completed_label">المكتملة</string>
+    <string name="filter_child_label">الطفل</string>
+    <string name="filter_status_label">الحالة</string>
     <string name="filter_all">الكل</string>
-    <string name="filter_active">النشطة</string>
-    <string name="filter_completed">المكتملة</string>
-    <string name="no_tasks_found">لم يتم العثور على مهام</string>
-    <string name="new_task_button">مهمة جديدة</string>
-
-    <!-- Task Labels -->
+    <string name="status_active">نشطة</string>
+    <string name="status_not_started">لم تبدأ</string>
     <string name="status_in_progress">قيد التنفيذ</string>
     <string name="status_completed">مكتملة</string>
-    <string name="status_to_do">قيد الانتظار</string>
-    <string name="assigned_to">مسندة إلى %1$s</string>
-    <string name="assigned_to_all">مسندة للجميع</string>
-    <string name="assigned_to_two">مسندة إلى %1$s و%2$s</string>
-    <string name="assigned_to_many">مسندة إلى %1$s</string>
-    <string name="progress_label">التقدم</string>
-    <string name="steps_progress">%1$d من %2$d خطوات</string>
+    <string name="steps_label">الخطوات</string>
+    <string name="btn_new_task">مهمة جديدة</string>
+    <string name="tab_home">الرئيسية</string>
+    <string name="tab_children">الأطفال</string>
+    <string name="tab_rewards">المكافآت</string>
+    <string name="tab_settings">الإعدادات</string>
+    <string name="notifications_content_desc">الإشعارات</string>
+    <string name="empty_tasks_title">لم يتم العثور على مهام</string>
+    <string name="empty_tasks_subtitle">حاول تغيير عوامل التصفية أو أضف مهمة جديدة.</string>
 
-    <!-- Create Task -->
-    <string name="title_new_task">مهمة جديدة</string>
-    <string name="title_edit_task">تعديل المهمة</string>
-    <string name="task_name_label">اسم المهمة</string>
-    <string name="task_image_label">صورة المهمة</string>
-    <string name="choose_predefined_image">المكتبة الجاهزة</string>
-    <string name="choose_gallery_image">معرض الصور</string>
-    <string name="remove_task_image">إزالة</string>
-    <string name="no_image_selected">لا توجد صورة</string>
-    <string name="steps_count_label">الخطوات (%1$d)</string>
-    <string name="add_step_button">+ إضافة خطوة</string>
-    <string name="assign_to_label">إسناد إلى</string>
-    <string name="assign_task_button">إسناد المهمة</string>
-    <string name="assign_task_to">إسناد المهمة إلى %1$s</string>
-    <string name="assign_task_to_all">إسناد المهمة للجميع</string>
-    <string name="save_changes">حفظ التغييرات</string>
-    <string name="task_unavailable">المهمة غير متاحة</string>
-    <string name="task_unavailable_desc">تعذر تحميل هذه المهمة للتعديل.</string>
-    <string name="go_back">العودة</string>
-    <string name="delete_step_title">حذف الخطوة %1$d؟</string>
-    <string name="delete_step_message">سيتم حذف \"%1$s\" من %2$s. لا يمكن التراجع عن هذا الإجراء.</string>
+    <!-- Create / Edit Task -->
+    <string name="create_task_title">إنشاء مهمة</string>
+    <string name="edit_task_title">تعديل المهمة</string>
     <string name="action_delete">حذف</string>
-    <string name="action_cancel">إلغاء</string>
+    <string name="label_task_name">اسم المهمة</string>
+    <string name="hint_task_name">روتين وقت النوم</string>
+    <string name="steps_count_header">الخطوات (%1$d)</string>
+    <string name="drag_to_reorder">اسحب لإعادة الترتيب</string>
+    <string name="step_number_label">الخطوة %1$d</string>
+    <string name="btn_add_step">+ إضافة خطوة</string>
+    <string name="label_assign_to">إسناد إلى</string>
+    <string name="pick_one_or_more">اختر طفلاً واحداً أو أكثر</string>
+    <string name="chip_all_children">جميع الأطفال</string>
+    <string name="btn_assign_to_count">إسناد إلى %1$d أطفال</string>
+    <string name="btn_assign_to_one">إسناد إلى طفل واحد</string>
+    <string name="btn_assign_no_children">إسناد إلى الأطفال</string>
+    <string name="btn_save_changes">حفظ التغييرات</string>
+    <string name="dialog_delete_task_title">حذف المهمة</string>
+    <string name="dialog_delete_task_msg">هل أنت متأكد من رغبتك في حذف هذه المهمة؟ لا يمكن التراجع عن هذا الإجراء.</string>
+    <string name="dialog_delete_step_title">حذف الخطوة</string>
+    <string name="dialog_delete_step_msg">هل أنت متأكد من رغبتك في حذف هذه الخطوة؟</string>
+    <string name="btn_cancel">إلغاء</string>
+    <string name="edit_step_content_desc">تعديل الخطوة</string>
+    <string name="delete_step_content_desc">حذف الخطوة</string>
+    <string name="drag_handle_content_desc">اسحب لإعادة الترتيب</string>
+
+    <!-- Add / Edit Step -->
+    <string name="add_step_title">إضافة خطوة</string>
+    <string name="edit_step_title">تعديل الخطوة</string>
+    <string name="step_progress_indicator">الخطوة %1$d من %2$d</string>
+    <string name="label_child_do">ماذا يجب على الطفل أن يفعل؟</string>
+    <string name="hint_instruction">ارتدِ ملابس النوم</string>
+    <string name="label_step_photo">صورة الخطوة</string>
+    <string name="badge_from_gallery">✓ من المعرض</string>
+    <string name="btn_change_photo">تغيير الصورة</string>
+    <string name="btn_remove_photo">إزالة</string>
+    <string name="label_short_hint">تلميح قصير (اختياري)</string>
+    <string name="hint_short_hint">الملابس الزرقاء على سريرك</string>
+    <string name="btn_save_step">حفظ الخطوة</string>
+    <string name="btn_delete_step_action">حذف الخطوة</string>
+
+    <!-- Task Details -->
+    <string name="task_details_title">تفاصيل المهمة</string>
+    <string name="status_in_progress_ratio">قيد التنفيذ · %1$d من %2$d</string>
+    <string name="assigned_at_prefix">تم الإسناد %1$s</string>
+    <string name="updated_at_prefix">تم التحديث %1$s</string>
+    <string name="badge_done">تم</string>
+    <string name="badge_current">الحالية</string>
+    <string name="btn_edit_task">تعديل المهمة</string>
+
+    <!-- My Children -->
+    <string name="my_children_title">أطفالي</string>
+    <string name="my_children_subtitle">اضغط على الطفل للاطلاع على تقدمه.</string>
+    <string name="child_age_tasks_ratio">العمر %1$d سنة · %2$d مهام نشطة</string>
+    <string name="child_stars_count">%1$d نجوم</string>
+    <string name="btn_add_child">+ إضافة طفل</string>
+    <string name="info_pairing_code_prefix">لا يحتاج الأطفال إلى بريد إلكتروني. اربط جهازهم باستخدام </string>
+    <string name="pairing_code_bold">رمز مكون من 6 أرقام</string>
+    <string name="info_pairing_code_suffix">.</string>
+    <string name="empty_children_title">لم تتم إضافة أطفال بعد</string>
+    <string name="empty_children_subtitle">اضغط على إضافة طفل لربط جهاز طفلك.</string>
 
     <!-- Add / Edit Child -->
-    <string name="title_manage_children">إدارة الأطفال</string>
-    <string name="title_add_child">إضافة طفل</string>
-    <string name="title_edit_child">تعديل بيانات الطفل</string>
-    <string name="child_name_label">اسم الطفل</string>
-    <string name="enter_name_placeholder">أدخل الاسم</string>
-    <string name="age_label">العمر</string>
-    <string name="enter_age_placeholder">أدخل العمر</string>
-    <string name="delete_child_title">حذف الطفل</string>
-    <string name="delete_child_message">هل أنت تأكد من رغبتك في حذف %1$s؟ لا يمكن التراجع عن هذا الإجراء.</string>
-    <string name="no_children_added">لم يتم إضافة أطفال بعد.</string>
+    <string name="add_child_title">إضافة طفل</string>
+    <string name="edit_child_title">تعديل بيانات الطفل</string>
+    <string name="buddy_subtitle">%1$s يختار صديقه بنفسه على جهازه</string>
+    <string name="buddy_subtitle_generic">يختار طفلك صديقه بنفسه على جهازه</string>
+    <string name="label_child_name">اسم الطفل</string>
+    <string name="hint_child_name">عمر</string>
+    <string name="label_age">العمر</string>
+    <string name="unit_years_old">سنوات</string>
+    <string name="label_favourite_colour">اللون المفضل</string>
+    <string name="device_title">جهاز %1$s</string>
+    <string name="status_linked">مرتبط</string>
+    <string name="status_not_linked">غير مرتبط</string>
+    <string name="btn_new_code">رمز جديد</string>
+    <string name="btn_add_child_submit">إضافة طفل</string>
+    <string name="btn_delete_child_action">حذف الطفل</string>
+    <string name="dialog_delete_child_title">حذف الطفل</string>
+    <string name="dialog_delete_child_msg">هل أنت متأكد من رغبتك في حذف هذا الطفل؟ ستتم إزالة المهام المسندة إليه.</string>
+
+    <!-- Link Device -->
+    <string name="link_device_title">ربط جهاز %1$s</string>
+    <string name="instruction_prefix">على جهاز %1$s، افتح تطبيق TinySteps،\nواضغط على </string>
+    <string name="instruction_child_bold">الطفل</string>
+    <string name="instruction_suffix"> ثم أدخل هذا الرمز:</string>
+    <string name="code_expires_in">تنتهي صلاحية الرمز خلال </string>
+    <string name="code_expired">انتهت صلاحية الرمز</string>
+    <string name="pairing_step_1">ثبّت تطبيق TinySteps على جهاز طفلك اللوحي أو هاتفه</string>
+    <string name="pairing_step_2_prefix">اختر </string>
+    <string name="pairing_step_2_bold">الطفل</string>
+    <string name="pairing_step_2_suffix"> في الشاشة الأولى</string>
+    <string name="pairing_step_3">أدخل الرمز المكون من 6 أرقام. انتهى!</string>
+    <string name="btn_done">تم</string>
+
+    <!-- Child Report -->
+    <string name="child_progress_title">تقدم %1$s</string>
+    <string name="period_week">أسبوع</string>
+    <string name="period_month">شهر</string>
+    <string name="label_tasks_done">المهام المنجزة</string>
+    <string name="label_stars_earned">النجوم المكتسبة</string>
+    <string name="label_day_streak">أيام متتالية</string>
+    <string name="chart_title_tasks_per_day">المهام اليومية</string>
+    <string name="section_recent_tasks">المهام الأخيرة</string>
+    <string name="reward_stars_format">+%1$d ★</string>
+
+    <!-- Rewards -->
+    <string name="rewards_title">المكافآت</string>
+    <string name="tab_rewards_chip">المكافآت</string>
+    <string name="tab_requests_chip">الطلبات</string>
+    <string name="info_earn_stars_title">يحصل الأطفال على 10 نجوم مقابل كل مهمة</string>
+    <string name="info_earn_stars_subtitle">أضف مكافآت يمكنهم طلبها.</string>
+    <string name="reward_stars_children">%1$d نجمة · %2$s</string>
+    <string name="btn_add_reward">إضافة مكافأة</string>
+    <string name="empty_rewards_title">لم تتم إضافة مكافآت بعد</string>
+    <string name="empty_rewards_subtitle">اضغط على إضافة مكافأة لإنشاء مكافأة يمكن لأطفالك الحصول عليها.</string>
+    <string name="edit_reward_content_desc">تعديل المكافأة</string>
+
+    <!-- Add / Edit Reward -->
+    <string name="new_reward_title">مكافأة جديدة</string>
+    <string name="edit_reward_title">تعديل المكافأة</string>
+    <string name="label_reward_name">اسم المكافأة</string>
+    <string name="hint_reward_name">رحلة لتناول الآيس كريم</string>
+    <string name="label_pick_picture">اختر صورة</string>
+    <string name="label_stars_needed">عدد النجوم المطلوبة</string>
+    <string name="approx_tasks_format">≈ %1$d مهام</string>
+    <string name="label_who_can_get_it">من يمكنه الحصول عليها؟</string>
+    <string name="btn_save_reward">حفظ المكافأة</string>
+
+    <!-- Reward Requests -->
+    <string name="request_asked_format">طلب %1$s مكافأة</string>
+    <string name="request_stars_has_format">%1$d نجمة · لديه %2$d</string>
+    <string name="btn_not_now">ليس الآن</string>
+    <string name="btn_approve">موافقة</string>
+    <string name="section_earlier">سابقاً</string>
+    <string name="history_child_reward_format">%1$s · %2$s</string>
+    <string name="status_approved_badge">تمت الموافقة</string>
+    <string name="status_rejected_badge">لم تتم الموافقة</string>
+    <string name="empty_requests_title">لا توجد طلبات معلقة</string>
+    <string name="empty_requests_subtitle">ستظهر هنا طلبات المكافآت عندما يطلبها أطفالك.</string>
+
+    <!-- Notifications -->
+    <string name="notifications_title">الإشعارات</string>
+    <string name="btn_mark_all_read">تحديد الكل كمقروء</string>
+    <string name="section_today">اليوم</string>
+    <string name="section_yesterday">أمس</string>
+    <string name="empty_notifications_title">لا توجد إشعارات</string>
+    <string name="empty_notifications_subtitle">أنت على اطلاع بكل شيء! ستظهر هنا التحديثات المتعلقة بمهام أطفالك ومكافآتهم.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">الإعدادات</string>
+    <string name="label_view_profile">عرض الملف الشخصي</string>
+    <string name="label_notifications">الإشعارات</string>
+    <string name="label_language">اللغة</string>
+    <string name="label_change_password">تغيير كلمة المرور</string>
+    <string name="label_manage_children">إدارة الأطفال</string>
+    <string name="label_link_child_device">ربط جهاز الطفل</string>
+    <string name="label_help_support">المساعدة والدعم</string>
+    <string name="label_switch_account">تبديل الحساب</string>
+    <string name="label_sign_out">تسجيل الخروج</string>
+    <string name="lang_en">EN</string>
+    <string name="lang_ar">عربي</string>
+    <string name="dialog_signout_title">تسجيل الخروج</string>
+    <string name="dialog_signout_msg">هل أنت متأكد من رغبتك في تسجيل الخروج؟</string>
+
+    <!-- Parent Profile -->
+    <string name="profile_title">ملفي الشخصي</string>
+    <string name="btn_change_photo_text">تغيير الصورة</string>
+    <string name="label_role">الدور</string>
+    <string name="badge_verified">تم التحقق</string>
+    <string name="linked_children_count">%1$d أطفال مرتبطين</string>
+    <string name="linked_one_child">طفل واحد مرتبط</string>
+
+    <!-- Change Password -->
+    <string name="change_password_subtitle">استخدم كلمة مرور لا تستخدمها في أي مكان آخر.</string>
+    <string name="label_current_password">كلمة المرور الحالية</string>
+    <string name="label_new_password">كلمة المرور الجديدة</string>
+    <string name="label_confirm_password">تأكيد كلمة المرور الجديدة</string>
+    <string name="req_8_chars">8 أحرف على الأقل</string>
+    <string name="req_one_number">رقم واحد على الأقل</string>
+    <string name="req_different_old">مختلفة عن كلمة المرور القديمة</string>
+    <string name="btn_update_password">تحديث كلمة المرور</string>
+
+    <!-- Enter Code (Child) -->
+    <string name="connect_heading">هيا نتصل!</string>
+    <string name="connect_subtitle">اطلب من والدتك أو والدك الرمز المكون من 6 أرقام</string>
+    <string name="btn_connect">اتصال</string>
+    <string name="delete_digit_content_desc">حذف الرقم</string>
+
+    <!-- Choose Child -->
+    <string name="who_are_you_heading">من أنت؟</string>
+    <string name="tap_your_picture_subtitle">اضغط على صورتك</string>
+    <string name="btn_lets_go_format">هيا بنا يا %1$s!</string>
+
+    <!-- Choose Your Buddy -->
+    <string name="pick_buddy_heading">اختر صديقك!</string>
+    <string name="pick_buddy_subtitle">ستكون هذه الصورة هي صورتك في TinySteps</string>
+    <string name="btn_thats_me">هذا أنا! ✓</string>
 
     <!-- Child Home -->
-    <string name="hi_child_name">أهلاً %1$s!</string>
-    <string name="ready_for_today">جاهز لليوم؟</string>
-    <string name="my_color">لوني المفضل</string>
-    <string name="tap_to_pick_color">اضغط لاختيار لون</string>
-    <string name="to_do_count">انتظار</string>
-    <string name="doing_count">تنفيذ</string>
-    <string name="done_count">مكتمل</string>
-    <string name="keep_going">واصل التقدم!</string>
-    <string name="no_task_in_progress">لا توجد مهمة قيد التنفيذ حالياً</string>
-    <string name="step_progress_subtitle">الخطوة %1$d من %2$d · أوشكت على الانتهاء!</string>
-    <string name="nav_home">الرئيسية</string>
-    <string name="nav_my_tasks">مهامي</string>
+    <string name="greeting_child_format">مرحباً %1$s!</string>
+    <string name="ready_for_today_subtitle">هل أنت مستعد لليوم؟</string>
+    <string name="label_my_color">لوني</string>
+    <string name="label_not_started_summary">لم تبدأ</string>
+    <string name="label_working_on_it_summary">قيد التنفيذ</string>
+    <string name="label_completed_summary">مكتملة</string>
+    <string name="keep_going_heading">واصل التقدم!</string>
+    <string name="btn_continue_arrow">متابعة ←</string>
+    <string name="tab_my_tasks">مهامي</string>
+    <string name="tab_me">أنا</string>
+    <string name="empty_child_tasks_title">أنهيت كل شيء اليوم! 🎉</string>
+    <string name="empty_child_tasks_subtitle">عمل رائع! لقد أنهيت جميع مهامك.</string>
 
-    <!-- My Tasks -->
+    <!-- My Tasks (Child) -->
     <string name="my_tasks_title">مهامي</string>
-    <string name="doing_now_section">جارٍ تنفيذها</string>
-    <string name="to_do_section">قيد الانتظار</string>
-    <string name="done_section">مكتملة</string>
-    <string name="no_tasks_yet">لا توجد مهام بعد!</string>
-    <string name="no_tasks_yet_desc">عندما يضيف لك ولي الأمر أو المعلم مهمة، ستظهر هنا.</string>
-    <string name="start_button">ابدأ</string>
-    <string name="task_steps_detail">%1$s · %2$d من %3$d خطوات</string>
-    <string name="task_total_steps_detail">%1$s · %2$d خطوات</string>
+    <string name="section_working_on_it">قيد التنفيذ</string>
+    <string name="section_not_started">لم تبدأ</string>
+    <string name="section_completed">مكتملة</string>
+    <string name="steps_count_simple">%1$d خطوات</string>
+    <string name="steps_completed_ratio">%1$d من %2$d خطوات</string>
+    <string name="btn_start">ابدأ</string>
+    <string name="btn_continue_plain">متابعة</string>
 
-    <!-- Step By Step Task -->
-    <string name="step_chip">الخطوة %1$d من %2$d</string>
-    <string name="button_done">تم</string>
-    <string name="great_job">عمل رائع يا %1$s!</string>
-    <string name="last_step_message">كانت هذه الخطوة الأخيرة!</string>
-    <string name="finish_task_button">إنهاء المهمة ←</string>
-    <string name="action_close">إغلاق</string>
+    <!-- Step-by-Step Task -->
+    <string name="step_progress_badge">الخطوة %1$d من %2$d</string>
+    <string name="btn_done_checkmark">✓ تم</string>
 
     <!-- Task Completed -->
-    <string name="you_did_it">لقد نجحت يا %1$s!</string>
-    <string name="you_finished_all">أنهيت جميع الخطوات الـ %1$d في</string>
-    <string name="parent_can_see">يمكن لـ %1$s رؤية إنجازك الآن!</string>
-    <string name="back_to_my_tasks">العودة لمهامي</string>
-    <string name="go_home">الرئيسية</string>
+    <string name="you_did_it_format">لقد نجحت يا %1$s!</string>
+    <string name="finished_steps_format">أنهيت جميع الخطوات وعددها %1$d في</string>
+    <string name="plus_stars_format">+%1$d نجوم</string>
+    <string name="mom_can_see_finished">يمكن لأمك رؤية إنجازك الآن!</string>
+    <string name="btn_back_to_my_tasks">العودة إلى مهامي</string>
+    <string name="btn_go_home">العودة للرئيسية</string>
+
+    <!-- Rewards Store (Child) -->
+    <string name="my_stars_label">نجومي</string>
+    <string name="finish_tasks_get_more">أنجز المهام لتحصل على المزيد من النجوم!</string>
+    <string name="btn_ask_for_it">اطلبها</string>
+    <string name="btn_waiting">قيد الانتظار</string>
+    <string name="more_stars_needed_format">تحتاج إلى %1$d نجوم إضافية ★</string>
+
+    <!-- My Rewards (Child) -->
+    <string name="my_rewards_title">مكافآتي</string>
+    <string name="status_waiting_for_mom">بانتظار موافقة الأم</string>
+    <string name="status_approved_yes">نعم! تمت الموافقة</string>
+    <string name="status_not_this_time">ليس هذه المرة</string>
+    <string name="info_stars_refund_note">ستعود نجومك إليك إذا لم تتم الموافقة على المكافأة.</string>
+    <string name="empty_my_rewards_title">لا توجد طلبات مكافآت بعد</string>
+    <string name="empty_my_rewards_subtitle">ستظهر طلباتك هنا عندما تطلب مكافآت.</string>
+
+    <!-- My Profile (Child) -->
+    <string name="my_badges_heading">شاراتي</string>
+    <string name="btn_change_my_buddy">تغيير صديقي</string>
+    <string name="label_stars_stat">النجوم</string>
+    <string name="label_tasks_done_stat">المهام المنجزة</string>
+    <string name="label_day_streak_stat">أيام متتالية</string>
+    <string name="badge_first_task">المهمة الأولى</string>
+    <string name="badge_4_days">4 أيام</string>
+    <string name="badge_early_bird">الطائر المبكر</string>
+    <string name="badge_10_tasks">10 مهام</string>
 </resources>
