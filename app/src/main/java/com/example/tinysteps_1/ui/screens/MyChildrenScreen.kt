@@ -59,13 +59,12 @@ import com.example.tinysteps_1.R
 import com.example.tinysteps_1.data.repository.ChildRepository
 import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import com.example.tinysteps_1.data.repository.StarBalanceRepository
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
-import com.google.firebase.firestore.firestore
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 
 data class ChildListItemUi(
     val id: String,
@@ -84,10 +83,12 @@ data class MyChildrenUiState(
     val errorMessage: String? = null
 )
 
+
 class MyChildrenViewModel : ViewModel() {
 
     private val childRepository = ChildRepository()
     private val taskAssignmentRepository = TaskAssignmentRepository()
+    private val starBalanceRepository = StarBalanceRepository()
 
     var uiState by mutableStateOf(
         MyChildrenUiState(
@@ -103,15 +104,17 @@ class MyChildrenViewModel : ViewModel() {
 
     private fun loadChildren() {
         viewModelScope.launch {
+            uiState = uiState.copy(isLoading = true, errorMessage = null)
+
             try {
                 val parentId = Firebase.auth.currentUser?.uid
-                    ?: throw IllegalStateException(
-                        "Please sign in as a parent."
-                    )
+                    ?: throw IllegalStateException("Please sign in as a parent.")
 
                 childRepository.getChildren(parentId).collectLatest { children ->
 
-                    val childItems = children.map { child ->
+                    val childItems = mutableListOf<ChildListItemUi>()
+
+                    for (child in children) {
 
                         val assignments = taskAssignmentRepository
                             .getForChild(child.childId)
@@ -121,25 +124,21 @@ class MyChildrenViewModel : ViewModel() {
                             assignment.status != "COMPLETED"
                         }
 
-                        val balanceSnapshot = Firebase.firestore
-                            .collection("starBalances")
-                            .document(child.childId)
-                            .get()
-                            .await()
+                        val balance = starBalanceRepository
+                            .getBalance(child.childId)
 
-                        val availableStars =
-                            balanceSnapshot
-                                .getLong("availableStars")
-                                ?.toInt() ?: 0
+                        val availableStars = balance?.availableStars ?: 0
 
-                        ChildListItemUi(
-                            id = child.childId,
-                            name = child.name,
-                            age = child.age,
-                            avatar = "🧒",
-                            activeTasks = activeTasks,
-                            stars = availableStars,
-                            avatarColor = child.avatarColor
+                        childItems.add(
+                            ChildListItemUi(
+                                id = child.childId,
+                                name = child.name,
+                                age = child.age,
+                                avatar = "🧒",
+                                activeTasks = activeTasks,
+                                stars = availableStars,
+                                avatarColor = child.avatarColor
+                            )
                         )
                     }
 
