@@ -55,6 +55,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.tinysteps_1.data.model.Child
+import com.example.tinysteps_1.data.repository.ChildRepository
+import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
@@ -65,28 +69,21 @@ data class AddEditChildUiState(
     val age: Int = 8,
     val avatar: String = "🐻",
     val favoriteColor: Long = 0xFF2563EB,
-    val isDeviceLinked: Boolean = true,
+    val isDeviceLinked: Boolean = false,
     val isEditMode: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null
 )
 
 class AddEditChildViewModel : ViewModel() {
+    private val childRepository = ChildRepository()
+
     var uiState by mutableStateOf(AddEditChildUiState())
         private set
 
     fun initialize(childId: String?) {
-        if (childId != null && childId.isNotBlank() && childId != "new") {
-            uiState = AddEditChildUiState(
-                childId = childId,
-                name = "Omar",
-                age = 10,
-                avatar = "🐻",
-                favoriteColor = 0xFF2563EB,
-                isDeviceLinked = true,
-                isEditMode = true
-            )
-        } else {
+        val isEditing = !childId.isNullOrBlank() && childId != "new"
+        if (!isEditing) {
             uiState = AddEditChildUiState(
                 childId = null,
                 name = "",
@@ -96,6 +93,37 @@ class AddEditChildViewModel : ViewModel() {
                 isDeviceLinked = false,
                 isEditMode = false
             )
+            return
+        }
+
+        uiState = AddEditChildUiState(
+            childId = childId,
+            isEditMode = true,
+            isLoading = true
+        )
+
+        viewModelScope.launch {
+            try {
+                val child = childRepository.getChild(childId!!)
+                    ?: throw IllegalStateException("Child not found.")
+
+                uiState = uiState.copy(
+                    childId = child.childId,
+                    name = child.name,
+                    age = child.age,
+                    favoriteColor = child.favoriteColor,
+                    // The Child model does not currently store a buddy/avatar or device-link status.
+                    avatar = "🐻",
+                    isDeviceLinked = false,
+                    isLoading = false,
+                    errorMessage = null
+                )
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = e.localizedMessage ?: "Unable to load child."
+                )
+            }
         }
     }
 
@@ -110,23 +138,63 @@ class AddEditChildViewModel : ViewModel() {
     }
 
     fun onColorSelected(colorHex: Long) {
-        uiState = uiState.copy(favoriteColor = colorHex)
+        uiState = uiState.copy(favoriteColor = colorHex, errorMessage = null)
     }
 
-    fun validateAndSave(): Boolean {
-        if (uiState.name.isBlank()) {
-            uiState = uiState.copy(errorMessage = "Please enter child's name")
-            return false
+    fun saveChild(onSuccess: () -> Unit) {
+        val current = uiState
+        if (current.name.isBlank()) {
+            uiState = current.copy(errorMessage = "Please enter child's name")
+            return
         }
-        if (uiState.age !in 7..12) {
-            uiState = uiState.copy(errorMessage = "Age must be between 7 and 12 years")
-            return false
+        if (current.age !in 7..12) {
+            uiState = current.copy(errorMessage = "Age must be between 7 and 12 years")
+            return
         }
-        return true
+        if (current.isLoading) return
+
+        viewModelScope.launch {
+            uiState = uiState.copy(isLoading = true, errorMessage = null)
+            try {
+                if (current.isEditMode) {
+                    val id = current.childId
+                        ?: throw IllegalStateException("Child ID is missing.")
+                    val existingChild = childRepository.getChild(id)
+                        ?: throw IllegalStateException("Child not found.")
+
+                    childRepository.update(
+                        existingChild.copy(
+                            name = current.name.trim(),
+                            age = current.age,
+                            favoriteColor = current.favoriteColor
+                        )
+                    )
+                } else {
+                    childRepository.add(
+                        Child(
+                            name = current.name.trim(),
+                            age = current.age,
+                            favoriteColor = current.favoriteColor
+                        )
+                    )
+                }
+                uiState = uiState.copy(isLoading = false, errorMessage = null)
+                onSuccess()
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = e.localizedMessage ?: "Unable to save child."
+                )
+            }
+        }
     }
 
-    fun deleteChild(onSuccess: () -> Unit) {
-        onSuccess()
+    fun deleteChild() {
+        // The shared repository currently writes "archived", while child-list reads "isArchived".
+        // Keep deletion blocked until the team aligns that shared data field.
+        uiState = uiState.copy(
+            errorMessage = "Child archiving is temporarily unavailable. Please ask the team to align the archive field first."
+        )
     }
 }
 
@@ -149,16 +217,11 @@ fun AddEditChildRoute(
         onAgeChange = viewModel::onAgeChange,
         onColorSelected = viewModel::onColorSelected,
         onNewCode = {
-            onOpenLinkDevice(viewModel.uiState.childId ?: "new")
+            val id = viewModel.uiState.childId
+            if (!id.isNullOrBlank()) onOpenLinkDevice(id)
         },
-        onSave = {
-            if (viewModel.validateAndSave()) {
-                onSaveSuccess()
-            }
-        },
-        onDelete = {
-            viewModel.deleteChild(onSaveSuccess)
-        },
+        onSave = { viewModel.saveChild(onSaveSuccess) },
+        onDelete = { viewModel.deleteChild() },
         onBack = onBack,
         modifier = modifier
     )

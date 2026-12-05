@@ -44,41 +44,84 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.repository.ChildRepository
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+private const val PLACEHOLDER_CHILD_AVATAR = "🐰"
+
+// Child currently has no avatar image/emoji field, so the emoji remains a UI placeholder.
+data class ChooseChildItemUi(
+    val id: String,
+    val name: String,
+    val age: Int,
+    val avatarEmoji: String = PLACEHOLDER_CHILD_AVATAR,
+    val avatarColor: Long = 0xFFFFE3A3
+)
 
 data class ChooseChildUiState(
-    val children: List<ChildUi> = emptyList(),
-    val selectedChildId: String? = "1",
-    val isLoading: Boolean = false,
+    val children: List<ChooseChildItemUi> = emptyList(),
+    val selectedChildId: String? = null,
+    val isLoading: Boolean = true,
     val errorMessage: String? = null
 )
 
 class ChooseChildViewModel : ViewModel() {
-    private val sampleChildren = listOf(
-        ChildUi(
-            id = "1",
-            name = "Sara",
-            avatarEmoji = "🐰"
-        ),
-        ChildUi(
-            id = "2",
-            name = "Omar",
-            avatarEmoji = "🐻"
-        )
-    )
+    private val childRepository = ChildRepository()
 
-    var uiState by mutableStateOf(
-        ChooseChildUiState(
-            children = sampleChildren,
-            selectedChildId = "1"
-        )
-    )
+    var uiState by mutableStateOf(ChooseChildUiState())
         private set
 
+    init {
+        loadChildren()
+    }
+
+    private fun loadChildren() {
+        viewModelScope.launch {
+            uiState = uiState.copy(isLoading = true, errorMessage = null)
+            try {
+                val parentId = Firebase.auth.currentUser?.uid
+                    ?: throw IllegalStateException("Please sign in as a parent.")
+
+                childRepository.getChildren(parentId).collectLatest { children ->
+                    val childItems = children.map { child ->
+                        ChooseChildItemUi(
+                            id = child.childId,
+                            name = child.name,
+                            age = child.age,
+                            avatarColor = child.avatarColor
+                        )
+                    }
+
+                    val selectedId = uiState.selectedChildId
+                        ?.takeIf { id -> childItems.any { it.id == id } }
+
+                    uiState = uiState.copy(
+                        children = childItems,
+                        selectedChildId = selectedId,
+                        isLoading = false,
+                        errorMessage = null
+                    )
+                }
+            } catch (exception: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = exception.message ?: "Unable to load children. Please try again."
+                )
+            }
+        }
+    }
+
     fun onChildSelected(childId: String) {
-        uiState = uiState.copy(selectedChildId = childId)
+        if (uiState.children.any { it.id == childId }) {
+            uiState = uiState.copy(selectedChildId = childId, errorMessage = null)
+        }
     }
 }
 
@@ -184,17 +227,33 @@ fun ChooseChildScreen(
                 )
             }
 
-            // Child Selection Cards List
-            Column(
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                uiState.children.forEach { child ->
-                    ChildSelectionCard(
-                        child = child,
-                        selected = child.id == uiState.selectedChildId,
-                        onClick = { onChildSelected(child.id) }
+            // Loading, empty, and populated states
+            when {
+                uiState.isLoading -> {
+                    CircularProgressIndicator(modifier = Modifier.padding(vertical = 24.dp))
+                }
+                uiState.children.isEmpty() -> {
+                    Text(
+                        text = "No children found. Add a child first.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 24.dp)
                     )
+                }
+                else -> {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        uiState.children.forEach { child ->
+                            ChildSelectionCard(
+                                child = child,
+                                selected = child.id == uiState.selectedChildId,
+                                onClick = { onChildSelected(child.id) }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -247,20 +306,13 @@ fun ChooseChildScreen(
 
 @Composable
 fun ChildSelectionCard(
-    child: ChildUi,
+    child: ChooseChildItemUi,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val borderColor = if (selected) Color(0xFFFFC94A) else Color(0xFFE2E8F0)
     val borderWidth = if (selected) 2.5.dp else 1.dp
-    val avatarBgColor = if (child.avatarEmoji.contains("🐰") || child.name == "Sara") {
-        Color(0xFFFEF3C7) // Light yellow
-    } else {
-        Color(0xFFDBEAFE) // Light blue
-    }
-    val ageText = if (child.id == "2" || child.name == "Omar") "10 years old" else "8 years old"
-
     Card(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -281,7 +333,7 @@ fun ChildSelectionCard(
                 modifier = Modifier
                     .size(64.dp)
                     .clip(CircleShape)
-                    .background(avatarBgColor),
+                    .background(Color(child.avatarColor)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(text = child.avatarEmoji, fontSize = 32.sp)
@@ -303,7 +355,7 @@ fun ChildSelectionCard(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = ageText,
+                    text = "${child.age} years old",
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -338,10 +390,11 @@ private fun ChooseChildSaraSelectedPreview() {
         ChooseChildScreen(
             uiState = ChooseChildUiState(
                 children = listOf(
-                    ChildUi("1", "Sara", "🐰"),
-                    ChildUi("2", "Omar", "🐻")
+                    ChooseChildItemUi("preview-1", "Sara", 8),
+                    ChooseChildItemUi("preview-2", "Omar", 10, avatarEmoji = "🐻", avatarColor = 0xFFDBEAFE)
                 ),
-                selectedChildId = "1"
+                selectedChildId = "preview-1",
+                isLoading = false
             ),
             onChildSelected = {},
             onContinue = {},
@@ -357,10 +410,11 @@ private fun ChooseChildOmarSelectedPreview() {
         ChooseChildScreen(
             uiState = ChooseChildUiState(
                 children = listOf(
-                    ChildUi("1", "Sara", "🐰"),
-                    ChildUi("2", "Omar", "🐻")
+                    ChooseChildItemUi("preview-1", "Sara", 8),
+                    ChooseChildItemUi("preview-2", "Omar", 10, avatarEmoji = "🐻", avatarColor = 0xFFDBEAFE)
                 ),
-                selectedChildId = "2"
+                selectedChildId = "preview-2",
+                isLoading = false
             ),
             onChildSelected = {},
             onContinue = {},
@@ -376,10 +430,11 @@ private fun ChooseChildNoSelectionPreview() {
         ChooseChildScreen(
             uiState = ChooseChildUiState(
                 children = listOf(
-                    ChildUi("1", "Sara", "🐰"),
-                    ChildUi("2", "Omar", "🐻")
+                    ChooseChildItemUi("preview-1", "Sara", 8),
+                    ChooseChildItemUi("preview-2", "Omar", 10, avatarEmoji = "🐻", avatarColor = 0xFFDBEAFE)
                 ),
-                selectedChildId = null
+                selectedChildId = null,
+                isLoading = false
             ),
             onChildSelected = {},
             onContinue = {},

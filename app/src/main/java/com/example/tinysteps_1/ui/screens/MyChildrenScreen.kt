@@ -1,3 +1,4 @@
+
 package com.example.tinysteps_1.ui.screens
 
 import androidx.compose.foundation.BorderStroke
@@ -52,9 +53,19 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.repository.ChildRepository
+import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.firestore
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 data class ChildListItemUi(
     val id: String,
@@ -62,7 +73,8 @@ data class ChildListItemUi(
     val age: Int,
     val avatar: String,
     val activeTasks: Int,
-    val stars: Int
+    val stars: Int,
+    val avatarColor: Long = 0xFFFFE3A3
 )
 
 data class MyChildrenUiState(
@@ -73,32 +85,79 @@ data class MyChildrenUiState(
 )
 
 class MyChildrenViewModel : ViewModel() {
-    private val sampleChildren = listOf(
-        ChildListItemUi(
-            id = "1",
-            name = "Sara",
-            age = 8,
-            avatar = "🐰",
-            activeTasks = 2,
-            stars = 45
-        ),
-        ChildListItemUi(
-            id = "2",
-            name = "Omar",
-            age = 10,
-            avatar = "🐻",
-            activeTasks = 1,
-            stars = 30
-        )
-    )
+
+    private val childRepository = ChildRepository()
+    private val taskAssignmentRepository = TaskAssignmentRepository()
 
     var uiState by mutableStateOf(
         MyChildrenUiState(
-            children = sampleChildren,
-            selectedTab = ParentTab.CHILDREN
+            selectedTab = ParentTab.CHILDREN,
+            isLoading = true
         )
     )
         private set
+
+    init {
+        loadChildren()
+    }
+
+    private fun loadChildren() {
+        viewModelScope.launch {
+            try {
+                val parentId = Firebase.auth.currentUser?.uid
+                    ?: throw IllegalStateException(
+                        "Please sign in as a parent."
+                    )
+
+                childRepository.getChildren(parentId).collectLatest { children ->
+
+                    val childItems = children.map { child ->
+
+                        val assignments = taskAssignmentRepository
+                            .getForChild(child.childId)
+                            .first()
+
+                        val activeTasks = assignments.count { assignment ->
+                            assignment.status != "COMPLETED"
+                        }
+
+                        val balanceSnapshot = Firebase.firestore
+                            .collection("starBalances")
+                            .document(child.childId)
+                            .get()
+                            .await()
+
+                        val availableStars =
+                            balanceSnapshot
+                                .getLong("availableStars")
+                                ?.toInt() ?: 0
+
+                        ChildListItemUi(
+                            id = child.childId,
+                            name = child.name,
+                            age = child.age,
+                            avatar = "🧒",
+                            activeTasks = activeTasks,
+                            stars = availableStars,
+                            avatarColor = child.avatarColor
+                        )
+                    }
+
+                    uiState = uiState.copy(
+                        children = childItems,
+                        isLoading = false,
+                        errorMessage = null
+                    )
+                }
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = e.localizedMessage
+                        ?: "Unable to load children."
+                )
+            }
+        }
+    }
 
     fun onTabSelected(tab: ParentTab) {
         uiState = uiState.copy(selectedTab = tab)
@@ -143,6 +202,7 @@ fun MyChildrenScreen(
             )
         }
     ) { innerPadding ->
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -163,9 +223,10 @@ fun MyChildrenScreen(
                     item {
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        // Header: Title & Subtitle
                         Text(
-                            text = stringResource(id = R.string.my_children_title),
+                            text = stringResource(
+                                id = R.string.my_children_title
+                            ),
                             style = MaterialTheme.typography.headlineMedium.copy(
                                 fontSize = 32.sp,
                                 fontWeight = FontWeight.Bold
@@ -176,10 +237,11 @@ fun MyChildrenScreen(
                         Spacer(modifier = Modifier.height(8.dp))
 
                         Text(
-                            text = stringResource(id = R.string.my_children_subtitle),
+                            text = stringResource(
+                                id = R.string.my_children_subtitle
+                            ),
                             style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Normal
+                                fontSize = 16.sp
                             ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -187,7 +249,19 @@ fun MyChildrenScreen(
                         Spacer(modifier = Modifier.height(16.dp))
                     }
 
-                    // Children Cards List
+                    if (uiState.errorMessage != null) {
+                        item {
+                            Text(
+                                text = uiState.errorMessage,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp)
+                            )
+                        }
+                    }
+
                     if (uiState.children.isEmpty()) {
                         item {
                             Column(
@@ -197,34 +271,47 @@ fun MyChildrenScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
-                                    text = stringResource(id = R.string.empty_children_title),
+                                    text = stringResource(
+                                        id = R.string.empty_children_title
+                                    ),
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         fontSize = 18.sp,
                                         fontWeight = FontWeight.Bold
                                     ),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
+
                                 Spacer(modifier = Modifier.height(6.dp))
+
                                 Text(
-                                    text = stringResource(id = R.string.empty_children_subtitle),
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                    text = stringResource(
+                                        id = R.string.empty_children_subtitle
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 14.sp
+                                    ),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
                                 )
                             }
                         }
                     } else {
-                        items(uiState.children) { child ->
+                        items(
+                            items = uiState.children,
+                            key = { child -> child.id }
+                        ) { child ->
                             ChildListCard(
                                 child = child,
-                                onClick = { onChildClick(child.id) }
+                                onClick = {
+                                    onChildClick(child.id)
+                                }
                             )
                         }
                     }
 
                     item {
-                        // Dashed "+ Add a child" Button
                         val primaryColor = MaterialTheme.colorScheme.primary
+
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -237,24 +324,34 @@ fun MyChildrenScreen(
                                         color = primaryColor,
                                         style = Stroke(
                                             width = 1.5.dp.toPx(),
-                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 12f))
+                                            pathEffect = PathEffect.dashPathEffect(
+                                                floatArrayOf(12f, 12f)
+                                            )
                                         ),
-                                        cornerRadius = CornerRadius(20.dp.toPx())
+                                        cornerRadius = CornerRadius(
+                                            20.dp.toPx()
+                                        )
                                     )
                                 }
                                 .clickable(onClick = onAddChild),
                             contentAlignment = Alignment.Center
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.Add,
                                     contentDescription = null,
                                     tint = primaryColor,
                                     modifier = Modifier.size(20.dp)
                                 )
+
                                 Spacer(modifier = Modifier.width(8.dp))
+
                                 Text(
-                                    text = stringResource(id = R.string.btn_add_child),
+                                    text = stringResource(
+                                        id = R.string.btn_add_child
+                                    ),
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.Bold
@@ -266,7 +363,6 @@ fun MyChildrenScreen(
 
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        // Green Info Box (6-digit pairing code)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -281,14 +377,33 @@ fun MyChildrenScreen(
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
                             )
+
                             Spacer(modifier = Modifier.width(12.dp))
 
                             val infoText = buildAnnotatedString {
-                                append(stringResource(id = R.string.info_pairing_code_prefix))
-                                withStyle(style = SpanStyle(fontWeight = FontWeight.Bold)) {
-                                    append(stringResource(id = R.string.pairing_code_bold))
+                                append(
+                                    stringResource(
+                                        id = R.string.info_pairing_code_prefix
+                                    )
+                                )
+
+                                withStyle(
+                                    style = SpanStyle(
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                ) {
+                                    append(
+                                        stringResource(
+                                            id = R.string.pairing_code_bold
+                                        )
+                                    )
                                 }
-                                append(stringResource(id = R.string.info_pairing_code_suffix))
+
+                                append(
+                                    stringResource(
+                                        id = R.string.info_pairing_code_suffix
+                                    )
+                                )
                             }
 
                             Text(
@@ -315,17 +430,20 @@ fun ChildListCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val avatarBgColor = if (child.avatar.contains("🐰") || child.name == "Sara") {
-        Color(0xFFFEF3C7) // Light yellow
-    } else {
-        Color(0xFFDBEAFE) // Light blue
-    }
+    val avatarBgColor = Color(child.avatarColor)
 
     Card(
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = Color.White
+        ),
+        border = BorderStroke(
+            1.dp,
+            Color(0xFFE2E8F0)
+        ),
+        elevation = CardDefaults.cardElevation(
+            defaultElevation = 1.dp
+        ),
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -336,7 +454,6 @@ fun ChildListCard(
                 .padding(18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Animal Avatar Circle
             Box(
                 modifier = Modifier
                     .size(56.dp)
@@ -344,12 +461,14 @@ fun ChildListCard(
                     .background(avatarBgColor),
                 contentAlignment = Alignment.Center
             ) {
-                Text(text = child.avatar, fontSize = 28.sp)
+                Text(
+                    text = child.avatar,
+                    fontSize = 28.sp
+                )
             }
 
             Spacer(modifier = Modifier.width(16.dp))
 
-            // Child Info: Name, Age & Active tasks, Stars
             Column(
                 modifier = Modifier.weight(1f)
             ) {
@@ -370,22 +489,31 @@ fun ChildListCard(
                         child.age,
                         child.activeTasks
                     ),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
                         imageVector = Icons.Default.Star,
                         contentDescription = null,
                         tint = Color(0xFFEAB308),
                         modifier = Modifier.size(16.dp)
                     )
+
                     Spacer(modifier = Modifier.width(4.dp))
+
                     Text(
-                        text = stringResource(id = R.string.child_stars_count, child.stars),
+                        text = stringResource(
+                            id = R.string.child_stars_count,
+                            child.stars
+                        ),
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
@@ -397,7 +525,6 @@ fun ChildListCard(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            // Right Chevron
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
@@ -415,8 +542,22 @@ private fun MyChildrenDefaultPreview() {
         MyChildrenScreen(
             uiState = MyChildrenUiState(
                 children = listOf(
-                    ChildListItemUi("1", "Sara", 8, "🐰", 2, 45),
-                    ChildListItemUi("2", "Omar", 10, "🐻", 1, 30)
+                    ChildListItemUi(
+                        id = "preview1",
+                        name = "Sara",
+                        age = 8,
+                        avatar = "🧒",
+                        activeTasks = 2,
+                        stars = 45
+                    ),
+                    ChildListItemUi(
+                        id = "preview2",
+                        name = "Omar",
+                        age = 10,
+                        avatar = "🧒",
+                        activeTasks = 1,
+                        stars = 30
+                    )
                 )
             ),
             onChildClick = {},
@@ -431,10 +572,13 @@ private fun MyChildrenDefaultPreview() {
 private fun MyChildrenEmptyPreview() {
     TinyStepsTheme {
         MyChildrenScreen(
-            uiState = MyChildrenUiState(children = emptyList()),
+            uiState = MyChildrenUiState(
+                children = emptyList()
+            ),
             onChildClick = {},
             onAddChild = {},
             onTabSelected = {}
         )
     }
 }
+
