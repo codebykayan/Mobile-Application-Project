@@ -1,3 +1,4 @@
+
 package com.example.tinysteps_1.ui.screens
 
 import androidx.compose.foundation.BorderStroke
@@ -56,19 +57,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.tinysteps_1.data.model.Child
-import com.example.tinysteps_1.data.repository.ChildRepository
-import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.model.Child
+import com.example.tinysteps_1.data.repository.ChildRepository
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import kotlinx.coroutines.launch
 
 data class AddEditChildUiState(
     val childId: String? = null,
     val name: String = "",
     val age: Int = 8,
     val avatar: String = "🐻",
-    val favoriteColor: Long = 0xFF2563EB,
+    val favoriteColor: Long = 0xFF2563EBL,
     val isDeviceLinked: Boolean = false,
     val isEditMode: Boolean = false,
     val isLoading: Boolean = false,
@@ -76,23 +77,37 @@ data class AddEditChildUiState(
 )
 
 class AddEditChildViewModel : ViewModel() {
+
     private val childRepository = ChildRepository()
 
     var uiState by mutableStateOf(AddEditChildUiState())
         private set
 
     fun initialize(childId: String?) {
+
         val isEditing = !childId.isNullOrBlank() && childId != "new"
+
         if (!isEditing) {
             uiState = AddEditChildUiState(
                 childId = null,
                 name = "",
                 age = 8,
                 avatar = "🐰",
-                favoriteColor = 0xFF25844F,
+                favoriteColor = 0xFF25844FL,
                 isDeviceLinked = false,
-                isEditMode = false
+                isEditMode = false,
+                isLoading = false,
+                errorMessage = null
             )
+            return
+        }
+
+        if (
+            uiState.childId == childId &&
+            uiState.isEditMode &&
+            !uiState.isLoading &&
+            uiState.name.isNotBlank()
+        ) {
             return
         }
 
@@ -112,86 +127,128 @@ class AddEditChildViewModel : ViewModel() {
                     name = child.name,
                     age = child.age,
                     favoriteColor = child.favoriteColor,
-                    // The Child model does not currently store a buddy/avatar or device-link status.
                     avatar = "🐻",
                     isDeviceLinked = false,
+                    isEditMode = true,
                     isLoading = false,
                     errorMessage = null
                 )
-            } catch (e: Exception) {
+
+            } catch (exception: Exception) {
                 uiState = uiState.copy(
                     isLoading = false,
-                    errorMessage = e.localizedMessage ?: "Unable to load child."
+                    errorMessage = exception.localizedMessage
+                        ?: "Unable to load child information."
                 )
             }
         }
     }
 
     fun onNameChange(newName: String) {
-        uiState = uiState.copy(name = newName, errorMessage = null)
+        uiState = uiState.copy(
+            name = newName,
+            errorMessage = null
+        )
     }
 
     fun onAgeChange(newAge: Int) {
         if (newAge in 7..12) {
-            uiState = uiState.copy(age = newAge, errorMessage = null)
+            uiState = uiState.copy(
+                age = newAge,
+                errorMessage = null
+            )
         }
     }
 
     fun onColorSelected(colorHex: Long) {
-        uiState = uiState.copy(favoriteColor = colorHex, errorMessage = null)
+        uiState = uiState.copy(
+            favoriteColor = colorHex,
+            errorMessage = null
+        )
     }
 
     fun saveChild(onSuccess: () -> Unit) {
+
         val current = uiState
-        if (current.name.isBlank()) {
-            uiState = current.copy(errorMessage = "Please enter child's name")
-            return
-        }
-        if (current.age !in 7..12) {
-            uiState = current.copy(errorMessage = "Age must be between 7 and 12 years")
-            return
-        }
+
         if (current.isLoading) return
 
+        if (current.name.isBlank()) {
+            uiState = current.copy(
+                errorMessage = "Please enter child's name."
+            )
+            return
+        }
+
+        if (current.age !in 7..12) {
+            uiState = current.copy(
+                errorMessage = "Age must be between 7 and 12 years."
+            )
+            return
+        }
+
+        if (current.isEditMode && current.childId.isNullOrBlank()) {
+            uiState = current.copy(
+                errorMessage = "Child ID is missing."
+            )
+            return
+        }
+
         viewModelScope.launch {
-            uiState = uiState.copy(isLoading = true, errorMessage = null)
+
+            uiState = uiState.copy(
+                isLoading = true,
+                errorMessage = null
+            )
+
             try {
+
                 if (current.isEditMode) {
+
                     val id = current.childId
                         ?: throw IllegalStateException("Child ID is missing.")
+
                     val existingChild = childRepository.getChild(id)
                         ?: throw IllegalStateException("Child not found.")
 
-                    childRepository.update(
-                        existingChild.copy(
-                            name = current.name.trim(),
-                            age = current.age,
-                            favoriteColor = current.favoriteColor
-                        )
+                    val updatedChild = existingChild.copy(
+                        name = current.name.trim(),
+                        age = current.age,
+                        favoriteColor = current.favoriteColor
                     )
+
+                    childRepository.update(updatedChild)
+
                 } else {
-                    childRepository.add(
-                        Child(
-                            name = current.name.trim(),
-                            age = current.age,
-                            favoriteColor = current.favoriteColor
-                        )
+
+                    val newChild = Child(
+                        name = current.name.trim(),
+                        age = current.age,
+                        favoriteColor = current.favoriteColor
                     )
+
+                    childRepository.add(newChild)
                 }
-                uiState = uiState.copy(isLoading = false, errorMessage = null)
-                onSuccess()
-            } catch (e: Exception) {
+
                 uiState = uiState.copy(
                     isLoading = false,
-                    errorMessage = e.localizedMessage ?: "Unable to save child."
+                    errorMessage = null
+                )
+
+                onSuccess()
+
+            } catch (exception: Exception) {
+
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = exception.localizedMessage
+                        ?: "Unable to save child."
                 )
             }
         }
     }
 
     fun deleteChild() {
-        // The shared repository currently writes "archived", while child-list reads "isArchived".
-        // Keep deletion blocked until the team aligns that shared data field.
         uiState = uiState.copy(
             errorMessage = "Child archiving is temporarily unavailable. Please ask the team to align the archive field first."
         )
@@ -207,6 +264,7 @@ fun AddEditChildRoute(
     modifier: Modifier = Modifier,
     viewModel: AddEditChildViewModel = viewModel()
 ) {
+
     LaunchedEffect(childId) {
         viewModel.initialize(childId)
     }
@@ -218,10 +276,16 @@ fun AddEditChildRoute(
         onColorSelected = viewModel::onColorSelected,
         onNewCode = {
             val id = viewModel.uiState.childId
-            if (!id.isNullOrBlank()) onOpenLinkDevice(id)
+            if (!id.isNullOrBlank()) {
+                onOpenLinkDevice(id)
+            }
         },
-        onSave = { viewModel.saveChild(onSaveSuccess) },
-        onDelete = { viewModel.deleteChild() },
+        onSave = {
+            viewModel.saveChild(onSaveSuccess)
+        },
+        onDelete = {
+            viewModel.deleteChild()
+        },
         onBack = onBack,
         modifier = modifier
     )
@@ -239,14 +303,30 @@ fun AddEditChildScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var showDeleteDialog by remember { mutableStateOf(false) }
 
-    // Delete Child Confirmation Dialog
+    var showDeleteDialog by remember {
+        mutableStateOf(false)
+    }
+
     if (showDeleteDialog) {
         AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text(text = stringResource(id = R.string.dialog_delete_child_title)) },
-            text = { Text(text = stringResource(id = R.string.dialog_delete_child_msg)) },
+            onDismissRequest = {
+                showDeleteDialog = false
+            },
+            title = {
+                Text(
+                    text = stringResource(
+                        id = R.string.dialog_delete_child_title
+                    )
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(
+                        id = R.string.dialog_delete_child_msg
+                    )
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -255,15 +335,25 @@ fun AddEditChildScreen(
                     }
                 ) {
                     Text(
-                        text = stringResource(id = R.string.action_delete),
+                        text = stringResource(
+                            id = R.string.action_delete
+                        ),
                         color = Color(0xFFDC2626),
                         fontWeight = FontWeight.Bold
                     )
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text(text = stringResource(id = R.string.btn_cancel))
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                    }
+                ) {
+                    Text(
+                        text = stringResource(
+                            id = R.string.btn_cancel
+                        )
+                    )
                 }
             }
         )
@@ -274,6 +364,7 @@ fun AddEditChildScreen(
             .fillMaxSize()
             .background(Color.White)
     ) {
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -281,21 +372,26 @@ fun AddEditChildScreen(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Header Bar: Back Arrow & Title
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(id = R.string.back_content_description),
+                        contentDescription = stringResource(
+                            id = R.string.back_content_description
+                        ),
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
+
                 Spacer(modifier = Modifier.width(12.dp))
+
                 Text(
                     text = if (uiState.isEditMode) {
                         stringResource(id = R.string.edit_child_title)
@@ -312,7 +408,6 @@ fun AddEditChildScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Animal Avatar & Buddy Subtitle
             ChildAvatar(
                 avatar = uiState.avatar,
                 color = Color(uiState.favoriteColor),
@@ -321,7 +416,14 @@ fun AddEditChildScreen(
 
             Spacer(modifier = Modifier.height(28.dp))
 
-            // Error Message (if any)
+            if (uiState.isLoading && uiState.isEditMode) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+
             if (uiState.errorMessage != null) {
                 Text(
                     text = uiState.errorMessage,
@@ -333,10 +435,14 @@ fun AddEditChildScreen(
                 )
             }
 
-            // Child Name Label & Input Field
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+
                 Text(
-                    text = stringResource(id = R.string.label_child_name),
+                    text = stringResource(
+                        id = R.string.label_child_name
+                    ),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
@@ -349,9 +455,12 @@ fun AddEditChildScreen(
                     value = uiState.name,
                     onValueChange = onNameChange,
                     modifier = Modifier.fillMaxWidth(),
+                    enabled = !uiState.isLoading,
                     placeholder = {
                         Text(
-                            text = stringResource(id = R.string.hint_child_name),
+                            text = stringResource(
+                                id = R.string.hint_child_name
+                            ),
                             color = Color(0xFF94A3B8)
                         )
                     },
@@ -367,9 +476,10 @@ fun AddEditChildScreen(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                // Age Label & Selector
                 Text(
-                    text = stringResource(id = R.string.label_age),
+                    text = stringResource(
+                        id = R.string.label_age
+                    ),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
@@ -385,9 +495,10 @@ fun AddEditChildScreen(
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // Favorite Color Label & Picker
                 Text(
-                    text = stringResource(id = R.string.label_favourite_colour),
+                    text = stringResource(
+                        id = R.string.label_favourite_colour
+                    ),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
@@ -403,20 +514,19 @@ fun AddEditChildScreen(
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // Linked Device Card (if edit mode or device linked)
-                if (uiState.isEditMode || uiState.isDeviceLinked) {
+                if (uiState.isEditMode) {
                     DeviceLinkCard(
-                        childName = uiState.name.ifBlank { "Child" },
+                        childName = uiState.name.ifBlank {
+                            "Child"
+                        },
                         isLinked = uiState.isDeviceLinked,
                         onNewCode = onNewCode
                     )
+
                     Spacer(modifier = Modifier.height(32.dp))
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f, fill = false))
-
-            // Save Button
             Button(
                 onClick = onSave,
                 enabled = !uiState.isLoading,
@@ -428,8 +538,11 @@ fun AddEditChildScreen(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = Color.White
                 ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp)
+                elevation = ButtonDefaults.buttonElevation(
+                    defaultElevation = 4.dp
+                )
             ) {
+
                 if (uiState.isLoading) {
                     CircularProgressIndicator(
                         color = Color.White,
@@ -439,9 +552,13 @@ fun AddEditChildScreen(
                 } else {
                     Text(
                         text = if (uiState.isEditMode) {
-                            stringResource(id = R.string.btn_save_changes)
+                            stringResource(
+                                id = R.string.btn_save_changes
+                            )
                         } else {
-                            stringResource(id = R.string.btn_add_child_submit)
+                            stringResource(
+                                id = R.string.btn_add_child_submit
+                            )
                         },
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontSize = 18.sp,
@@ -451,26 +568,39 @@ fun AddEditChildScreen(
                 }
             }
 
-            // Red "Delete child" Action (Visible in Edit Mode)
             if (uiState.isEditMode) {
+
                 Spacer(modifier = Modifier.height(16.dp))
+
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable { showDeleteDialog = true }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .clickable(
+                            enabled = !uiState.isLoading
+                        ) {
+                            showDeleteDialog = true
+                        }
+                        .padding(
+                            horizontal = 16.dp,
+                            vertical = 10.dp
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
+
                     Icon(
                         imageVector = Icons.Outlined.Delete,
                         contentDescription = null,
                         tint = Color(0xFFDC2626),
                         modifier = Modifier.size(20.dp)
                     )
+
                     Spacer(modifier = Modifier.width(8.dp))
+
                     Text(
-                        text = stringResource(id = R.string.btn_delete_child_action),
+                        text = stringResource(
+                            id = R.string.btn_delete_child_action
+                        ),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
@@ -492,31 +622,41 @@ fun ChildAvatar(
     childName: String,
     modifier: Modifier = Modifier
 ) {
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
     ) {
+
         Box(
             modifier = Modifier
                 .size(108.dp)
                 .clip(CircleShape)
-                .background(Color(0xFFDBEAFE)),
+                .background(color),
             contentAlignment = Alignment.Center
         ) {
-            Text(text = avatar, fontSize = 54.sp)
+            Text(
+                text = avatar,
+                fontSize = 54.sp
+            )
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        val subtitleText = if (childName.isNotBlank()) {
-            stringResource(id = R.string.buddy_subtitle, childName)
-        } else {
-            stringResource(id = R.string.buddy_subtitle_generic)
-        }
-
         Text(
-            text = subtitleText,
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+            text = if (childName.isNotBlank()) {
+                stringResource(
+                    id = R.string.buddy_subtitle,
+                    childName
+                )
+            } else {
+                stringResource(
+                    id = R.string.buddy_subtitle_generic
+                )
+            },
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 15.sp
+            ),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -528,23 +668,34 @@ fun AgeSelector(
     onAgeChange: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
     ) {
-        // Minus Button
+
         IconButton(
-            onClick = { if (age > 7) onAgeChange(age - 1) },
+            onClick = {
+                if (age > 7) onAgeChange(age - 1)
+            },
             enabled = age > 7,
             modifier = Modifier
                 .size(44.dp)
                 .clip(CircleShape)
-                .border(1.dp, Color(0xFFCBD5E1), CircleShape)
+                .border(
+                    1.dp,
+                    Color(0xFFCBD5E1),
+                    CircleShape
+                )
         ) {
             Icon(
                 imageVector = Icons.Default.Remove,
                 contentDescription = null,
-                tint = if (age > 7) MaterialTheme.colorScheme.onSurface else Color(0xFFCBD5E1),
+                tint = if (age > 7) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    Color(0xFFCBD5E1)
+                },
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -562,19 +713,28 @@ fun AgeSelector(
 
         Spacer(modifier = Modifier.width(16.dp))
 
-        // Plus Button
         IconButton(
-            onClick = { if (age < 12) onAgeChange(age + 1) },
+            onClick = {
+                if (age < 12) onAgeChange(age + 1)
+            },
             enabled = age < 12,
             modifier = Modifier
                 .size(44.dp)
                 .clip(CircleShape)
-                .border(1.dp, Color(0xFFCBD5E1), CircleShape)
+                .border(
+                    1.dp,
+                    Color(0xFFCBD5E1),
+                    CircleShape
+                )
         ) {
             Icon(
                 imageVector = Icons.Default.Add,
                 contentDescription = null,
-                tint = if (age < 12) MaterialTheme.colorScheme.onSurface else Color(0xFFCBD5E1),
+                tint = if (age < 12) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    Color(0xFFCBD5E1)
+                },
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -582,8 +742,12 @@ fun AgeSelector(
         Spacer(modifier = Modifier.width(16.dp))
 
         Text(
-            text = stringResource(id = R.string.unit_years_old),
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp),
+            text = stringResource(
+                id = R.string.unit_years_old
+            ),
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 16.sp
+            ),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -595,13 +759,14 @@ fun FavoriteColorPicker(
     onColorSelected: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+
     val colorOptions = listOf(
-        0xFF22C55EL to Color(0xFF22C55E), // Green
-        0xFF2563EBL to Color(0xFF2563EB), // Blue
-        0xFFFF7A59L to Color(0xFFFF7A59), // Orange
-        0xFF38BDF8L to Color(0xFF38BDF8), // Sky Blue
-        0xFFF59E0BL to Color(0xFFF59E0B), // Gold
-        0xFFA855F7L to Color(0xFFA855F7)  // Purple
+        0xFF22C55EL to Color(0xFF22C55E),
+        0xFF2563EBL to Color(0xFF2563EB),
+        0xFFFF7A59L to Color(0xFFFF7A59),
+        0xFF38BDF8L to Color(0xFF38BDF8),
+        0xFFF59E0BL to Color(0xFFF59E0B),
+        0xFFA855F7L to Color(0xFFA855F7)
     )
 
     Row(
@@ -609,7 +774,9 @@ fun FavoriteColorPicker(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
     ) {
+
         colorOptions.forEach { (hexValue, color) ->
+
             val isSelected = selectedColorHex == hexValue
 
             Box(
@@ -618,17 +785,26 @@ fun FavoriteColorPicker(
                     .clip(CircleShape)
                     .then(
                         if (isSelected) {
-                            Modifier.border(2.5.dp, color, CircleShape)
+                            Modifier.border(
+                                2.5.dp,
+                                color,
+                                CircleShape
+                            )
                         } else {
                             Modifier
                         }
                     )
-                    .padding(if (isSelected) 3.dp else 0.dp)
+                    .padding(
+                        if (isSelected) 3.dp else 0.dp
+                    )
                     .clip(CircleShape)
                     .background(color)
-                    .clickable { onColorSelected(hexValue) },
+                    .clickable {
+                        onColorSelected(hexValue)
+                    },
                 contentAlignment = Alignment.Center
             ) {
+
                 if (isSelected) {
                     Icon(
                         imageVector = Icons.Default.Check,
@@ -649,20 +825,29 @@ fun DeviceLinkCard(
     onNewCode: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+
     Card(
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = Color.White
+        ),
+        border = BorderStroke(
+            1.dp,
+            Color(0xFFE2E8F0)
+        ),
+        elevation = CardDefaults.cardElevation(
+            defaultElevation = 1.dp
+        ),
         modifier = modifier.fillMaxWidth()
     ) {
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Icon Container
+
             Box(
                 modifier = Modifier
                     .size(48.dp)
@@ -680,47 +865,72 @@ fun DeviceLinkCard(
 
             Spacer(modifier = Modifier.width(14.dp))
 
-            // Child's device title & Linked status
             Column(
                 modifier = Modifier.weight(1f)
             ) {
+
                 Text(
-                    text = stringResource(id = R.string.device_title, childName),
+                    text = stringResource(
+                        id = R.string.device_title,
+                        childName
+                    ),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     ),
                     color = MaterialTheme.colorScheme.onSurface
                 )
+
                 Spacer(modifier = Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+
                     Box(
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(if (isLinked) MaterialTheme.colorScheme.primary else Color(0xFF94A3B8))
+                            .background(
+                                if (isLinked) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color(0xFF94A3B8)
+                                }
+                            )
                     )
+
                     Spacer(modifier = Modifier.width(6.dp))
+
                     Text(
                         text = if (isLinked) {
-                            stringResource(id = R.string.status_linked)
+                            stringResource(
+                                id = R.string.status_linked
+                            )
                         } else {
-                            stringResource(id = R.string.status_not_linked)
+                            stringResource(
+                                id = R.string.status_not_linked
+                            )
                         },
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = if (isLinked) MaterialTheme.colorScheme.primary else Color(0xFF94A3B8)
+                        color = if (isLinked) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            Color(0xFF94A3B8)
+                        }
                     )
                 }
             }
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            // New Code Action Link
             Text(
-                text = stringResource(id = R.string.btn_new_code),
+                text = stringResource(
+                    id = R.string.btn_new_code
+                ),
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
@@ -729,7 +939,10 @@ fun DeviceLinkCard(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onNewCode)
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .padding(
+                        horizontal = 8.dp,
+                        vertical = 6.dp
+                    )
             )
         }
     }
@@ -741,13 +954,10 @@ private fun AddEditChildAddModePreview() {
     TinyStepsTheme {
         AddEditChildScreen(
             uiState = AddEditChildUiState(
-                childId = null,
                 name = "",
                 age = 8,
                 avatar = "🐰",
-                favoriteColor = 0xFF25844FL,
-                isDeviceLinked = false,
-                isEditMode = false
+                favoriteColor = 0xFF25844FL
             ),
             onNameChange = {},
             onAgeChange = {},
@@ -766,12 +976,11 @@ private fun AddEditChildEditModePreview() {
     TinyStepsTheme {
         AddEditChildScreen(
             uiState = AddEditChildUiState(
-                childId = "2",
+                childId = "preview-child",
                 name = "Omar",
                 age = 10,
                 avatar = "🐻",
                 favoriteColor = 0xFF2563EBL,
-                isDeviceLinked = true,
                 isEditMode = true
             ),
             onNameChange = {},
@@ -785,27 +994,3 @@ private fun AddEditChildEditModePreview() {
     }
 }
 
-@Preview(showBackground = true)
-@Composable
-private fun AddEditChildLinkedDevicePreview() {
-    TinyStepsTheme {
-        AddEditChildScreen(
-            uiState = AddEditChildUiState(
-                childId = "1",
-                name = "Sara",
-                age = 8,
-                avatar = "🐰",
-                favoriteColor = 0xFFFF7A59L,
-                isDeviceLinked = true,
-                isEditMode = true
-            ),
-            onNameChange = {},
-            onAgeChange = {},
-            onColorSelected = {},
-            onNewCode = {},
-            onSave = {},
-            onDelete = {},
-            onBack = {}
-        )
-    }
-}

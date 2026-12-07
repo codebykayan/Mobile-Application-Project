@@ -1,6 +1,7 @@
 
 package com.example.tinysteps_1.ui.screens
 
+import android.util.Log
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,12 +57,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.repository.AuthRepository
 import com.example.tinysteps_1.data.repository.ChildRepository
 import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
-import com.example.tinysteps_1.ui.theme.TinyStepsTheme
 import com.example.tinysteps_1.data.repository.StarBalanceRepository
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
+import com.example.tinysteps_1.ui.theme.TinyStepsTheme
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -83,9 +83,9 @@ data class MyChildrenUiState(
     val errorMessage: String? = null
 )
 
-
 class MyChildrenViewModel : ViewModel() {
 
+    private val authRepository = AuthRepository()
     private val childRepository = ChildRepository()
     private val taskAssignmentRepository = TaskAssignmentRepository()
     private val starBalanceRepository = StarBalanceRepository()
@@ -104,54 +104,94 @@ class MyChildrenViewModel : ViewModel() {
 
     private fun loadChildren() {
         viewModelScope.launch {
-            uiState = uiState.copy(isLoading = true, errorMessage = null)
+            var operation = "AuthRepository.currentUserId"
+
+            uiState = uiState.copy(
+                isLoading = true,
+                errorMessage = null
+            )
 
             try {
-                val parentId = Firebase.auth.currentUser?.uid
-                    ?: throw IllegalStateException("Please sign in as a parent.")
+                val parentId = authRepository.currentUserId
+                    ?: throw IllegalStateException(
+                        "Please sign in as a parent."
+                    )
 
-                childRepository.getChildren(parentId).collectLatest { children ->
+                if (authRepository.isAnonymous) {
+                    throw IllegalStateException(
+                        "Please sign in as a parent."
+                    )
+                }
 
-                    val childItems = mutableListOf<ChildListItemUi>()
+                operation = "ChildRepository.getChildren()"
 
-                    for (child in children) {
+                childRepository.getChildren(parentId)
+                    .collectLatest { children ->
 
-                        val assignments = taskAssignmentRepository
-                            .getForChild(child.childId)
-                            .first()
+                        val childItems = children.map { child ->
 
-                        val activeTasks = assignments.count { assignment ->
-                            assignment.status != "COMPLETED"
-                        }
+                            operation = "TaskAssignmentRepository.getForChild()"
 
-                        val balance = starBalanceRepository
-                            .getBalance(child.childId)
+                            val assignments = try {
+                                taskAssignmentRepository
+                                    .getForChild(child.childId)
+                                    .first()
+                            } catch (exception: Exception) {
+                                Log.e(
+                                    "MyChildrenViewModel",
+                                    "FAILED: TaskAssignmentRepository.getForChild()",
+                                    exception
+                                )
+                                throw exception
+                            }
 
-                        val availableStars = balance?.availableStars ?: 0
+                            val activeTasks = assignments.count { assignment ->
+                                assignment.status != "COMPLETED"
+                            }
 
-                        childItems.add(
+                            operation = "StarBalanceRepository.getBalance()"
+
+                            val balance = try {
+                                starBalanceRepository.getBalance(child.childId)
+                            } catch (exception: Exception) {
+                                // A balance read failure must not prevent the child list from loading.
+                                // The repository error is logged for the team lead to investigate.
+                                Log.e(
+                                    "MyChildrenViewModel",
+                                    "FAILED: StarBalanceRepository.getBalance(); showing 0 stars",
+                                    exception
+                                )
+                                null
+                            }
+
                             ChildListItemUi(
                                 id = child.childId,
                                 name = child.name,
                                 age = child.age,
                                 avatar = "🧒",
                                 activeTasks = activeTasks,
-                                stars = availableStars,
+                                stars = balance?.availableStars ?: 0,
                                 avatarColor = child.avatarColor
                             )
+                        }
+
+                        uiState = uiState.copy(
+                            children = childItems,
+                            isLoading = false,
+                            errorMessage = null
                         )
                     }
 
-                    uiState = uiState.copy(
-                        children = childItems,
-                        isLoading = false,
-                        errorMessage = null
-                    )
-                }
-            } catch (e: Exception) {
+            } catch (exception: Exception) {
+                Log.e(
+                    "MyChildrenViewModel",
+                    "FAILED OPERATION: $operation",
+                    exception
+                )
+
                 uiState = uiState.copy(
                     isLoading = false,
-                    errorMessage = e.localizedMessage
+                    errorMessage = exception.localizedMessage
                         ?: "Unable to load children."
                 )
             }
@@ -162,6 +202,7 @@ class MyChildrenViewModel : ViewModel() {
         uiState = uiState.copy(selectedTab = tab)
     }
 }
+
 
 @Composable
 fun MyChildrenRoute(
@@ -207,18 +248,21 @@ fun MyChildrenScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+
             if (uiState.isLoading) {
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.Center),
                     color = MaterialTheme.colorScheme.primary
                 )
             } else {
+
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+
                     item {
                         Spacer(modifier = Modifier.height(16.dp))
 
@@ -240,7 +284,8 @@ fun MyChildrenScreen(
                                 id = R.string.my_children_subtitle
                             ),
                             style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 16.sp
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Normal
                             ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -261,7 +306,10 @@ fun MyChildrenScreen(
                         }
                     }
 
-                    if (uiState.children.isEmpty()) {
+                    if (
+                        uiState.children.isEmpty() &&
+                        uiState.errorMessage == null
+                    ) {
                         item {
                             Column(
                                 modifier = Modifier
@@ -319,6 +367,7 @@ fun MyChildrenScreen(
                                 .background(Color(0xFFF1FAF4))
                                 .drawWithContent {
                                     drawContent()
+
                                     drawRoundRect(
                                         color = primaryColor,
                                         style = Stroke(
@@ -453,6 +502,7 @@ fun ChildListCard(
                 .padding(18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+
             Box(
                 modifier = Modifier
                     .size(56.dp)
@@ -542,18 +592,18 @@ private fun MyChildrenDefaultPreview() {
             uiState = MyChildrenUiState(
                 children = listOf(
                     ChildListItemUi(
-                        id = "preview1",
+                        id = "preview-1",
                         name = "Sara",
                         age = 8,
-                        avatar = "🧒",
+                        avatar = "🐰",
                         activeTasks = 2,
                         stars = 45
                     ),
                     ChildListItemUi(
-                        id = "preview2",
+                        id = "preview-2",
                         name = "Omar",
                         age = 10,
-                        avatar = "🧒",
+                        avatar = "🐻",
                         activeTasks = 1,
                         stars = 30
                     )
@@ -580,4 +630,3 @@ private fun MyChildrenEmptyPreview() {
         )
     }
 }
-

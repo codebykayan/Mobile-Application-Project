@@ -1,3 +1,4 @@
+
 package com.example.tinysteps_1.ui.screens
 
 import androidx.compose.foundation.BorderStroke
@@ -51,17 +52,16 @@ import com.example.tinysteps_1.data.repository.ChildRepository
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-private const val PLACEHOLDER_CHILD_AVATAR = "🐰"
-
-// Child currently has no avatar image/emoji field, so the emoji remains a UI placeholder.
+// UI model for a real child
 data class ChooseChildItemUi(
     val id: String,
     val name: String,
     val age: Int,
-    val avatarEmoji: String = PLACEHOLDER_CHILD_AVATAR,
+    val avatarEmoji: String = "🐰",
     val avatarColor: Long = 0xFFFFE3A3
 )
 
@@ -73,6 +73,7 @@ data class ChooseChildUiState(
 )
 
 class ChooseChildViewModel : ViewModel() {
+
     private val childRepository = ChildRepository()
 
     var uiState by mutableStateOf(ChooseChildUiState())
@@ -84,12 +85,32 @@ class ChooseChildViewModel : ViewModel() {
 
     private fun loadChildren() {
         viewModelScope.launch {
-            uiState = uiState.copy(isLoading = true, errorMessage = null)
-            try {
-                val parentId = Firebase.auth.currentUser?.uid
-                    ?: throw IllegalStateException("Please sign in as a parent.")
 
-                childRepository.getChildren(parentId).collectLatest { children ->
+            uiState = uiState.copy(
+                isLoading = true,
+                errorMessage = null
+            )
+
+            val parentId = Firebase.auth.currentUser?.uid
+
+            if (parentId.isNullOrBlank()) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = "Please sign in as a parent."
+                )
+                return@launch
+            }
+
+            childRepository.getChildren(parentId)
+                .catch { exception ->
+                    uiState = uiState.copy(
+                        isLoading = false,
+                        errorMessage = exception.localizedMessage
+                            ?: "Unable to load children."
+                    )
+                }
+                .collectLatest { children ->
+
                     val childItems = children.map { child ->
                         ChooseChildItemUi(
                             id = child.childId,
@@ -99,8 +120,11 @@ class ChooseChildViewModel : ViewModel() {
                         )
                     }
 
+                    // Keep the selected child only if it still exists.
                     val selectedId = uiState.selectedChildId
-                        ?.takeIf { id -> childItems.any { it.id == id } }
+                        ?.takeIf { id ->
+                            childItems.any { it.id == id }
+                        }
 
                     uiState = uiState.copy(
                         children = childItems,
@@ -109,18 +133,15 @@ class ChooseChildViewModel : ViewModel() {
                         errorMessage = null
                     )
                 }
-            } catch (exception: Exception) {
-                uiState = uiState.copy(
-                    isLoading = false,
-                    errorMessage = exception.message ?: "Unable to load children. Please try again."
-                )
-            }
         }
     }
 
     fun onChildSelected(childId: String) {
         if (uiState.children.any { it.id == childId }) {
-            uiState = uiState.copy(selectedChildId = childId, errorMessage = null)
+            uiState = uiState.copy(
+                selectedChildId = childId,
+                errorMessage = null
+            )
         }
     }
 }
@@ -137,6 +158,7 @@ fun ChooseChildRoute(
         onChildSelected = viewModel::onChildSelected,
         onContinue = {
             val selectedId = viewModel.uiState.selectedChildId
+
             if (selectedId != null) {
                 onChildChosen(selectedId)
             }
@@ -154,12 +176,14 @@ fun ChooseChildScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val selectedChild = uiState.children.find { it.id == uiState.selectedChildId }
+    val selectedChild = uiState.children.find {
+        it.id == uiState.selectedChildId
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFF1FAF4)) // Soft mint background
+            .background(Color(0xFFF1FAF4))
     ) {
         Column(
             modifier = Modifier
@@ -170,7 +194,7 @@ fun ChooseChildScreen(
         ) {
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Header Bar: Circular Back Arrow Button
+            // Header Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -185,7 +209,9 @@ fun ChooseChildScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(id = R.string.back_content_description),
+                        contentDescription = stringResource(
+                            id = R.string.back_content_description
+                        ),
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
@@ -193,7 +219,7 @@ fun ChooseChildScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Heading: Who are you?
+            // Heading
             Text(
                 text = stringResource(id = R.string.who_are_you_heading),
                 style = MaterialTheme.typography.headlineMedium.copy(
@@ -206,17 +232,21 @@ fun ChooseChildScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Subtitle: Tap your picture
+            // Subtitle
             Text(
-                text = stringResource(id = R.string.tap_your_picture_subtitle),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp),
+                text = stringResource(
+                    id = R.string.tap_your_picture_subtitle
+                ),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 16.sp
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
 
             Spacer(modifier = Modifier.height(32.dp))
 
-            // Error Message (if any)
+            // Error Message
             if (uiState.errorMessage != null) {
                 Text(
                     text = uiState.errorMessage,
@@ -227,41 +257,51 @@ fun ChooseChildScreen(
                 )
             }
 
-            // Loading, empty, and populated states
-            when {
-                uiState.isLoading -> {
-                    CircularProgressIndicator(modifier = Modifier.padding(vertical = 24.dp))
-                }
-                uiState.children.isEmpty() -> {
-                    Text(
-                        text = "No children found. Add a child first.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 24.dp)
-                    )
-                }
-                else -> {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        uiState.children.forEach { child ->
-                            ChildSelectionCard(
-                                child = child,
-                                selected = child.id == uiState.selectedChildId,
-                                onClick = { onChildSelected(child.id) }
-                            )
+            // Loading Indicator
+            if (uiState.isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .padding(vertical = 24.dp)
+                        .size(32.dp),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            // Empty State
+            if (!uiState.isLoading && uiState.children.isEmpty()) {
+                Text(
+                    text = "No children found.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(vertical = 24.dp)
+                )
+            }
+
+            // Children List
+            Column(
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                uiState.children.forEach { child ->
+                    ChildSelectionCard(
+                        child = child,
+                        selected = child.id == uiState.selectedChildId,
+                        onClick = {
+                            onChildSelected(child.id)
                         }
-                    }
+                    )
                 }
             }
 
             Spacer(modifier = Modifier.weight(1f, fill = false))
             Spacer(modifier = Modifier.height(48.dp))
 
-            // Large Green Button at Bottom ("Let's go, Sara!" or "Continue")
-            val isEnabled = uiState.selectedChildId != null && !uiState.isLoading
+            // Continue Button
+            val isEnabled =
+                uiState.selectedChildId != null &&
+                        !uiState.isLoading
+
             Button(
                 onClick = onContinue,
                 enabled = isEnabled,
@@ -275,7 +315,9 @@ fun ChooseChildScreen(
                     disabledContainerColor = Color(0xFFA8D5BA),
                     disabledContentColor = Color.White
                 ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
+                elevation = ButtonDefaults.buttonElevation(
+                    defaultElevation = 2.dp
+                )
             ) {
                 if (uiState.isLoading) {
                     CircularProgressIndicator(
@@ -285,10 +327,14 @@ fun ChooseChildScreen(
                     )
                 } else {
                     val buttonText = if (selectedChild != null) {
-                        stringResource(id = R.string.btn_lets_go_format, selectedChild.name)
+                        stringResource(
+                            id = R.string.btn_lets_go_format,
+                            selectedChild.name
+                        )
                     } else {
                         stringResource(id = R.string.btn_continue)
                     }
+
                     Text(
                         text = buttonText,
                         style = MaterialTheme.typography.titleMedium.copy(
@@ -311,13 +357,30 @@ fun ChildSelectionCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val borderColor = if (selected) Color(0xFFFFC94A) else Color(0xFFE2E8F0)
+    val borderColor = if (selected) {
+        Color(0xFFFFC94A)
+    } else {
+        Color(0xFFE2E8F0)
+    }
+
     val borderWidth = if (selected) 2.5.dp else 1.dp
+
+    val avatarBgColor = Color(child.avatarColor)
+
+    val ageText = "${child.age} years old"
+
     Card(
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(borderWidth, borderColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = Color.White
+        ),
+        border = BorderStroke(
+            borderWidth,
+            borderColor
+        ),
+        elevation = CardDefaults.cardElevation(
+            defaultElevation = 1.dp
+        ),
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -333,15 +396,18 @@ fun ChildSelectionCard(
                 modifier = Modifier
                     .size(64.dp)
                     .clip(CircleShape)
-                    .background(Color(child.avatarColor)),
+                    .background(avatarBgColor),
                 contentAlignment = Alignment.Center
             ) {
-                Text(text = child.avatarEmoji, fontSize = 32.sp)
+                Text(
+                    text = child.avatarEmoji,
+                    fontSize = 32.sp
+                )
             }
 
             Spacer(modifier = Modifier.width(18.dp))
 
-            // Child Name & Age Column
+            // Child Name & Age
             Column(
                 modifier = Modifier.weight(1f)
             ) {
@@ -353,17 +419,22 @@ fun ChildSelectionCard(
                     ),
                     color = MaterialTheme.colorScheme.onSurface
                 )
+
                 Spacer(modifier = Modifier.height(4.dp))
+
                 Text(
-                    text = "${child.age} years old",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                    text = ageText,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 15.sp
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            // Yellow Checkmark Badge if Selected
+            // Selected Checkmark
             if (selected) {
                 Spacer(modifier = Modifier.width(12.dp))
+
                 Box(
                     modifier = Modifier
                         .size(28.dp)
@@ -383,15 +454,27 @@ fun ChildSelectionCard(
     }
 }
 
+// Preview: Child Selected
 @Preview(showBackground = true)
 @Composable
-private fun ChooseChildSaraSelectedPreview() {
+private fun ChooseChildSelectedPreview() {
     TinyStepsTheme {
         ChooseChildScreen(
             uiState = ChooseChildUiState(
                 children = listOf(
-                    ChooseChildItemUi("preview-1", "Sara", 8),
-                    ChooseChildItemUi("preview-2", "Omar", 10, avatarEmoji = "🐻", avatarColor = 0xFFDBEAFE)
+                    ChooseChildItemUi(
+                        id = "preview-1",
+                        name = "Sara",
+                        age = 8,
+                        avatarEmoji = "🐰"
+                    ),
+                    ChooseChildItemUi(
+                        id = "preview-2",
+                        name = "Omar",
+                        age = 10,
+                        avatarEmoji = "🐻",
+                        avatarColor = 0xFFDBEAFE
+                    )
                 ),
                 selectedChildId = "preview-1",
                 isLoading = false
@@ -403,26 +486,7 @@ private fun ChooseChildSaraSelectedPreview() {
     }
 }
 
-@Preview(showBackground = true)
-@Composable
-private fun ChooseChildOmarSelectedPreview() {
-    TinyStepsTheme {
-        ChooseChildScreen(
-            uiState = ChooseChildUiState(
-                children = listOf(
-                    ChooseChildItemUi("preview-1", "Sara", 8),
-                    ChooseChildItemUi("preview-2", "Omar", 10, avatarEmoji = "🐻", avatarColor = 0xFFDBEAFE)
-                ),
-                selectedChildId = "preview-2",
-                isLoading = false
-            ),
-            onChildSelected = {},
-            onContinue = {},
-            onBack = {}
-        )
-    }
-}
-
+// Preview: No Selection
 @Preview(showBackground = true)
 @Composable
 private fun ChooseChildNoSelectionPreview() {
@@ -430,8 +494,19 @@ private fun ChooseChildNoSelectionPreview() {
         ChooseChildScreen(
             uiState = ChooseChildUiState(
                 children = listOf(
-                    ChooseChildItemUi("preview-1", "Sara", 8),
-                    ChooseChildItemUi("preview-2", "Omar", 10, avatarEmoji = "🐻", avatarColor = 0xFFDBEAFE)
+                    ChooseChildItemUi(
+                        id = "preview-1",
+                        name = "Sara",
+                        age = 8,
+                        avatarEmoji = "🐰"
+                    ),
+                    ChooseChildItemUi(
+                        id = "preview-2",
+                        name = "Omar",
+                        age = 10,
+                        avatarEmoji = "🐻",
+                        avatarColor = 0xFFDBEAFE
+                    )
                 ),
                 selectedChildId = null,
                 isLoading = false
@@ -442,3 +517,4 @@ private fun ChooseChildNoSelectionPreview() {
         )
     }
 }
+
