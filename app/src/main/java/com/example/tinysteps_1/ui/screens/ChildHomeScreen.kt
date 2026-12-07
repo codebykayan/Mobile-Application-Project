@@ -53,9 +53,24 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.model.StepProgress
+import com.example.tinysteps_1.data.model.TaskStep
+import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.repository.ChildRepository
+import com.example.tinysteps_1.data.repository.StarBalanceRepository
+import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
+import com.example.tinysteps_1.data.repository.TaskRepository
+import com.example.tinysteps_1.data.repository.TaskStepRepository
+import com.example.tinysteps_1.data.repository.StepProgressRepository
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 enum class ChildTab {
     HOME,
@@ -68,17 +83,18 @@ data class ChildTaskUi(
     val id: String,
     val title: String,
     val icon: String = "🎒",
-    val currentStep: Int = 6,
-    val totalSteps: Int = 6,
-    val statusText: String = "Step 6 of 6 · Almost done!",
-    val progressRatio: Float = 0.83f
+    val currentStep: Int = 0,
+    val totalSteps: Int = 0,
+    val statusText: String = "Progress unavailable",
+    val progressRatio: Float = 0.0f
 )
 
 data class ChildHomeUiState(
-    val childId: String = "1",
-    val childName: String = "Sara",
-    val buddyAvatar: String = "🐰",
-    val stars: Int = 45,
+    val childId: String = "",
+    val childName: String = "",
+    // TODO: Buddy selection is pending backend model support (missing buddyId in Child model).
+    val buddyAvatar: String = "👤", // Neutral avatar placeholder
+    val stars: Int? = null, // Distinguish unavailable data from zero
     val favoriteColor: Long = 0xFF25844F,
     val availableColors: List<Long> = listOf(
         0xFF25844F, // Green
@@ -88,68 +104,266 @@ data class ChildHomeUiState(
         0xFFF59E0B, // Gold
         0xFFA855F7  // Purple
     ),
-    val notStartedCount: Int = 1,
-    val inProgressCount: Int = 1,
-    val completedCount: Int = 2,
-    val currentTask: ChildTaskUi? = ChildTaskUi(
-        id = "t1",
-        title = "Get Ready for School",
-        icon = "🎒",
-        currentStep = 6,
-        totalSteps = 6,
-        statusText = "Step 6 of 6 · Almost done!",
-        progressRatio = 0.83f
-    ),
+    val notStartedCount: Int = 0,
+    val inProgressCount: Int = 0,
+    val completedCount: Int = 0,
+    val currentTask: ChildTaskUi? = null,
     val selectedTab: ChildTab = ChildTab.HOME,
-    val isLoading: Boolean = false,
-    val errorMessage: String? = null
+    val isLoading: Boolean = true,
+    val isBalanceLoading: Boolean = true,
+    val errorMessage: String? = null,
+    val balanceErrorMessage: String? = null,
+    val persistenceErrorMessage: String? = null
 )
 
 class ChildHomeViewModel : ViewModel() {
+    private val authRepository = AuthRepository()
+    private val childRepository = ChildRepository()
+    private val starBalanceRepository = StarBalanceRepository()
+    private val taskAssignmentRepository = TaskAssignmentRepository()
+    private val taskRepository = TaskRepository()
+    private val taskStepRepository = TaskStepRepository()
+    private val stepProgressRepository = StepProgressRepository()
+
     var uiState by mutableStateOf(ChildHomeUiState())
         private set
 
-    fun initialize(childId: String) {
-        val name: String
-        val avatar: String
-        val stars: Int
-        val notStarted: Int
-        val inProgress: Int
-        val completed: Int
-        val task: ChildTaskUi?
+    private var loadJob: Job? = null
 
-        if (childId == "2") {
-            name = "Omar"
-            avatar = "🐻"
-            stars = 30
-            notStarted = 2
-            inProgress = 0
-            completed = 1
-            task = ChildTaskUi("t2", "Clean My Room", "🧹", 2, 4, "Step 2 of 4 · In progress", 0.5f)
-        } else {
-            name = "Sara"
-            avatar = "🐰"
-            stars = 45
-            notStarted = 1
-            inProgress = 1
-            completed = 2
-            task = ChildTaskUi("t1", "Get Ready for School", "🎒", 6, 6, "Step 6 of 6 · Almost done!", 0.83f)
+    /**
+     * Initializes the screen with the given childId, loading real child info, star balance,
+     * and task assignments using authorized repository methods.
+     * Technical notes & backend blockers:
+     * - ChildRepository and TaskRepository enforce parent authentication and reject anonymous child sessions.
+     * - TODO: Anonymous child sessions require dedicated child-authenticated repository methods to load child profile, favorite color, and task details.
+     * - Stale data during child switching is prevented by cancelling ongoing initialization jobs.
+     */
+    fun initialize(childId: String) {
+        if (uiState.childId == childId && !uiState.isLoading && uiState.errorMessage == null) {
+            return
         }
 
-        uiState = uiState.copy(
+        loadJob?.cancel()
+
+        if (childId.isBlank()) {
+            uiState = ChildHomeUiState(childId = childId, isLoading = false, isBalanceLoading = false, errorMessage = "Invalid child ID.")
+            return
+        }
+
+        uiState = ChildHomeUiState(
             childId = childId,
-            childName = name,
-            buddyAvatar = avatar,
-            stars = stars,
-            notStartedCount = notStarted,
-            inProgressCount = inProgress,
-            completedCount = completed,
-            currentTask = task
+            isLoading = true,
+            isBalanceLoading = true,
+            errorMessage = null,
+            balanceErrorMessage = null
         )
+
+        loadJob = viewModelScope.launch {
+            try {
+                val userId = authRepository.currentUserId
+                if (userId == null) {
+                    uiState = uiState.copy(
+                        isLoading = false,
+                        isBalanceLoading = false,
+                        errorMessage = "Please sign in to continue."
+                    )
+                    return@launch
+                }
+
+                val isAnon = authRepository.isAnonymous
+
+                // 1. Load Child Name and Favorite Color once from profile (supported for parent sessions)
+                var childName = "Child"
+                var favoriteColor = uiState.favoriteColor
+                if (!isAnon) {
+                    try {
+                        val child = childRepository.getChild(childId)
+                        if (child != null) {
+                            childName = child.name
+                            favoriteColor = child.favoriteColor
+                        } else {
+                            uiState = uiState.copy(
+                                isLoading = false,
+                                isBalanceLoading = false,
+                                errorMessage = "Child profile not found."
+                            )
+                            return@launch
+                        }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        uiState = uiState.copy(
+                            isLoading = false,
+                            isBalanceLoading = false,
+                            errorMessage = e.localizedMessage ?: "Failed to load child profile."
+                        )
+                        return@launch
+                    }
+                } else {
+                    // TODO: Anonymous child sessions require child-authenticated child profile repository methods.
+                    childName = "Child"
+                }
+
+                // Initialize favoriteColor in state without letting assignment updates reset it
+                uiState = uiState.copy(
+                    childName = childName,
+                    favoriteColor = favoriteColor
+                )
+
+                // 2. Observe Star Balance asynchronously with proper error handling
+                launch {
+                    try {
+                        starBalanceRepository.observeBalance(childId)
+                            .catch { e ->
+                                if (uiState.childId == childId) {
+                                    uiState = uiState.copy(
+                                        isBalanceLoading = false,
+                                        balanceErrorMessage = e.localizedMessage ?: "Failed to load star balance."
+                                    )
+                                }
+                            }
+                            .collect { balance ->
+                                if (uiState.childId == childId) {
+                                    uiState = uiState.copy(
+                                        stars = balance.availableStars,
+                                        isBalanceLoading = false,
+                                        balanceErrorMessage = null
+                                    )
+                                }
+                            }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        if (uiState.childId == childId) {
+                            uiState = uiState.copy(
+                                isBalanceLoading = false,
+                                balanceErrorMessage = "Failed to load star balance."
+                            )
+                        }
+                    }
+                }
+
+                // 3. Collect Task Assignments and calculate actual step progress using authorized repositories only
+                taskAssignmentRepository.getForChild(childId)
+                    .catch { e ->
+                        if (uiState.childId == childId) {
+                            uiState = uiState.copy(
+                                isLoading = false,
+                                errorMessage = e.localizedMessage ?: "Failed to load tasks."
+                            )
+                        }
+                    }
+                    .collect { assignments ->
+                        if (uiState.childId != childId) return@collect
+
+                        val notStarted = assignments.count { it.status == "TO_DO" }
+                        val inProgress = assignments.count { it.status == "IN_PROGRESS" }
+                        val completed = assignments.count { it.status == "COMPLETED" }
+
+                        val activeAssignment = assignments.firstOrNull { it.status == "IN_PROGRESS" }
+                            ?: assignments.firstOrNull { it.status == "TO_DO" }
+
+                        var currentTaskUi: ChildTaskUi? = null
+                        if (activeAssignment != null) {
+                            var taskTitle = "Task"
+                            val icon = "🎒"
+                            if (!isAnon) {
+                                try {
+                                    val taskObj = taskRepository.getTask(activeAssignment.taskId)
+                                    if (taskObj != null) {
+                                        taskTitle = taskObj.title
+                                    }
+                                } catch (e: Exception) {
+                                    if (e is CancellationException) throw e
+                                }
+                            } else {
+                                // TODO: Anonymous child sessions cannot call TaskRepository directly.
+                                taskTitle = "Task"
+                            }
+
+                            // Calculate progress using TaskStepRepository and StepProgressRepository (authorized repository methods only)
+                            var currentStep = 0
+                            var totalSteps = 0
+                            var progressRatio = 0.0f
+                            var statusText = "Progress unavailable"
+
+                            try {
+                                val steps = taskStepRepository.getSteps(activeAssignment.taskId).first()
+                                val progressList = stepProgressRepository.getProgress(activeAssignment.assignmentId).first()
+                                totalSteps = steps.size
+                                val completedStepIds = progressList.filter { it.completed }.map { it.stepId }.toSet()
+
+                                currentStep = steps.count { it.stepId in completedStepIds }
+                                if (totalSteps > 0) {
+                                    progressRatio = currentStep.toFloat() / totalSteps.toFloat()
+                                    statusText = "Step $currentStep of $totalSteps"
+                                    if (activeAssignment.status == "IN_PROGRESS" && currentStep > 0) {
+                                        statusText = "Step $currentStep of $totalSteps · In progress"
+                                    }
+                                } else {
+                                    statusText = "No steps configured"
+                                    progressRatio = 0f
+                                }
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                // TODO: Backend blocker: Step progress collection failed or unavailable via repository flow.
+                                statusText = "Progress unavailable"
+                                progressRatio = 0.0f
+                            }
+
+                            currentTaskUi = ChildTaskUi(
+                                id = activeAssignment.taskId,
+                                title = taskTitle,
+                                icon = icon,
+                                currentStep = currentStep,
+                                totalSteps = totalSteps,
+                                statusText = statusText,
+                                progressRatio = progressRatio
+                            )
+                        }
+
+                        uiState = uiState.copy(
+                            childId = childId,
+                            notStartedCount = notStarted,
+                            inProgressCount = inProgress,
+                            completedCount = completed,
+                            currentTask = currentTaskUi,
+                            isLoading = false,
+                            errorMessage = null
+                        )
+                    }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    isBalanceLoading = false,
+                    errorMessage = e.localizedMessage ?: "Failed to load home data."
+                )
+            }
+        }
     }
 
     fun onColorSelected(colorHex: Long) {
-        uiState = uiState.copy(favoriteColor = colorHex)
+        uiState = uiState.copy(favoriteColor = colorHex, persistenceErrorMessage = null)
+        val childId = uiState.childId
+        if (childId.isNotBlank() && !authRepository.isAnonymous) {
+            viewModelScope.launch {
+                try {
+                    childRepository.updateFavoriteColor(childId, colorHex)
+                    // Persistence confirmed successfully; clear error message
+                    uiState = uiState.copy(persistenceErrorMessage = null)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    uiState = uiState.copy(
+                        persistenceErrorMessage = "Failed to save favorite color. Changes applied locally."
+                    )
+                }
+            }
+        } else {
+            // TODO: Anonymous child sessions cannot persist favorite color using parent-only ChildRepository.
+            uiState = uiState.copy(
+                persistenceErrorMessage = "Favorite color persistence is currently unavailable in child sessions."
+            )
+        }
     }
 
     fun onTabSelected(tab: ChildTab) {
@@ -192,11 +406,7 @@ fun ChildHomeScreen(
     onTabSelected: (ChildTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val avatarBgColor = if (uiState.buddyAvatar.contains("🐰") || uiState.childName == "Sara") {
-        Color(0xFFFEF3C7) // Light yellow
-    } else {
-        Color(0xFFDBEAFE) // Light blue
-    }
+    val avatarBgColor = Color(0xFFFEF3C7) // Default warm yellow avatar background
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -218,6 +428,21 @@ fun ChildHomeScreen(
                     modifier = Modifier.align(Alignment.Center),
                     color = MaterialTheme.colorScheme.primary
                 )
+            } else if (uiState.errorMessage != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = uiState.errorMessage,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center
+                    )
+                }
             } else {
                 Column(
                     modifier = Modifier
@@ -249,7 +474,7 @@ fun ChildHomeScreen(
                         // Greeting Column
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(id = R.string.greeting_child_format, uiState.childName),
+                                text = stringResource(id = R.string.greeting_child_format, uiState.childName.ifBlank { "Child" }),
                                 style = MaterialTheme.typography.headlineMedium.copy(
                                     fontSize = 24.sp,
                                     fontWeight = FontWeight.Bold
@@ -279,8 +504,13 @@ fun ChildHomeScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
+                            val starText = when {
+                                uiState.isBalanceLoading -> "…"
+                                uiState.balanceErrorMessage != null -> "—"
+                                else -> uiState.stars?.toString() ?: "0"
+                            }
                             Text(
-                                text = uiState.stars.toString(),
+                                text = starText,
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold
@@ -288,6 +518,24 @@ fun ChildHomeScreen(
                                 color = Color(0xFFD97706)
                             )
                         }
+                    }
+
+                    // Persistence / Balance error banners if any
+                    if (uiState.balanceErrorMessage != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = uiState.balanceErrorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (uiState.persistenceErrorMessage != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = uiState.persistenceErrorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(20.dp))
@@ -664,6 +912,8 @@ private fun ChildHomeInProgressPreview() {
                 childName = "Sara",
                 buddyAvatar = "🐰",
                 stars = 45,
+                isLoading = false,
+                isBalanceLoading = false,
                 notStartedCount = 1,
                 inProgressCount = 1,
                 completedCount = 2,
@@ -686,6 +936,8 @@ private fun ChildHomeNoActiveTasksPreview() {
                 childName = "Sara",
                 buddyAvatar = "🐰",
                 stars = 45,
+                isLoading = false,
+                isBalanceLoading = false,
                 notStartedCount = 0,
                 inProgressCount = 0,
                 completedCount = 4,
@@ -708,6 +960,8 @@ private fun ChildHomeCompletedTasksPreview() {
                 childName = "Omar",
                 buddyAvatar = "🐻",
                 stars = 30,
+                isLoading = false,
+                isBalanceLoading = false,
                 notStartedCount = 2,
                 inProgressCount = 0,
                 completedCount = 1,
