@@ -58,71 +58,159 @@ import com.example.tinysteps_1.ui.theme.TinyStepsTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.example.tinysteps_1.data.repository.ChildRepository
+import com.example.tinysteps_1.data.repository.PairingCodeRepository
+import com.google.firebase.Timestamp
+import java.util.Date
+
+
 
 data class LinkDeviceUiState(
     val childId: String = "",
-    val childName: String = "Sara",
+    val childName: String = "Child",
     val childAvatar: String = "🐰",
-    val pairingCode: String = "482913",
-    val remainingSeconds: Int = 582,
+    val pairingCode: String = "",
+    val remainingSeconds: Int = 600,
     val isLoading: Boolean = false,
+    val isCodeReady: Boolean = false,
     val errorMessage: String? = null
 )
 
 class LinkDeviceViewModel : ViewModel() {
+
+    private val childRepository = ChildRepository()
+    private val pairingCodeRepository = PairingCodeRepository()
+
     var uiState by mutableStateOf(LinkDeviceUiState())
         private set
 
     private var timerJob: Job? = null
 
     fun initialize(childId: String) {
-        val (name, avatar) = when (childId) {
-            "2" -> Pair("Omar", "🐻")
-            else -> Pair("Sara", "🐰")
-        }
-        val code = generateRandomCode()
-        MockPairingRepository.registerCode(code, childId)
+        timerJob?.cancel()
         uiState = LinkDeviceUiState(
             childId = childId,
-            childName = name,
-            childAvatar = avatar,
-            pairingCode = code,
-            remainingSeconds = 582
+            isLoading = true
         )
-        startCountdownTimer()
-    }
 
-    fun generateNewCode() {
-        val oldCode = uiState.pairingCode
-        val newCode = generateRandomCode()
-        MockPairingRepository.registerCode(newCode, uiState.childId, previousCode = oldCode)
-        uiState = uiState.copy(
-            pairingCode = newCode,
-            remainingSeconds = 600,
-            errorMessage = null
-        )
-        startCountdownTimer()
-    }
+        viewModelScope.launch {
+            try {
+                require(childId.isNotBlank()) {
+                    "Child ID is missing."
+                }
 
-    private fun startCountdownTimer() {
-        timerJob?.cancel()
-        timerJob = viewModelScope.launch {
-            while (uiState.remainingSeconds > 0) {
-                delay(1000L)
-                uiState = uiState.copy(remainingSeconds = uiState.remainingSeconds - 1)
+                val child = childRepository.getChild(childId)
+                    ?: throw IllegalStateException("Child not found.")
+
+                uiState = uiState.copy(
+                    childName = child.name,
+                    isLoading = true,
+                    errorMessage = null
+                )
+
+                val code = createAndSaveCode(childId)
+
+                uiState = uiState.copy(
+                    pairingCode = code,
+                    remainingSeconds = 600,
+                    isLoading = false,
+                    isCodeReady = true,
+                    errorMessage = null
+                )
+
+                startCountdownTimer()
+
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    isCodeReady = false,
+                    pairingCode = "",
+                    remainingSeconds = 0,
+                    errorMessage = e.localizedMessage
+                        ?: "Unable to create a pairing code."
+                )
             }
         }
     }
 
-    private fun generateRandomCode(): String {
-        return (100000..999999).random().toString()
+    fun generateNewCode() {
+        val childId = uiState.childId
+        if (childId.isBlank() || uiState.isLoading) return
+
+        timerJob?.cancel()
+
+        viewModelScope.launch {
+            uiState = uiState.copy(
+                isLoading = true,
+                isCodeReady = false,
+                errorMessage = null
+            )
+
+            try {
+                val code = createAndSaveCode(childId)
+
+                uiState = uiState.copy(
+                    pairingCode = code,
+                    remainingSeconds = 600,
+                    isLoading = false,
+                    isCodeReady = true,
+                    errorMessage = null
+                )
+
+                startCountdownTimer()
+
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    isCodeReady = false,
+                    pairingCode = "",
+                    remainingSeconds = 0,
+                    errorMessage = e.localizedMessage
+                        ?: "Unable to generate a new pairing code."
+                )
+            }
+        }
+    }
+
+    private suspend fun createAndSaveCode(childId: String): String {
+        val code = (100000..999999).random().toString()
+        val codeHash = PairingCodeRepository.hashCode(code)
+
+        val expiresAt = Timestamp(
+            Date(System.currentTimeMillis() + 10 * 60 * 1000L)
+        )
+
+        pairingCodeRepository.createCode(
+            childId = childId,
+            codeHash = codeHash,
+            expiresAt = expiresAt
+        )
+
+        return code
+    }
+
+    private fun startCountdownTimer() {
+        timerJob?.cancel()
+
+        timerJob = viewModelScope.launch {
+            while (uiState.remainingSeconds > 0) {
+                delay(1000L)
+
+                if (uiState.remainingSeconds > 0) {
+                    uiState = uiState.copy(
+                        remainingSeconds = uiState.remainingSeconds - 1
+                    )
+                }
+            }
+        }
     }
 
     override fun onCleared() {
-        super.onCleared()
         timerJob?.cancel()
+        super.onCleared()
     }
 }
+
 
 @Composable
 fun LinkDeviceRoute(
