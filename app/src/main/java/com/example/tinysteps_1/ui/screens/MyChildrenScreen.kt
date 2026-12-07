@@ -65,7 +65,8 @@ import com.example.tinysteps_1.ui.theme.TinyStepsTheme
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 data class ChildListItemUi(
     val id: String,
     val name: String,
@@ -98,12 +99,29 @@ class MyChildrenViewModel : ViewModel() {
     )
         private set
 
+    private var childrenJob: Job? = null
+
     init {
-        loadChildren()
+        viewModelScope.launch {
+            authRepository.observeCurrentUserId()
+                .collectLatest { parentId ->
+
+                    childrenJob?.cancel()
+
+                    uiState = MyChildrenUiState(
+                        selectedTab = ParentTab.CHILDREN,
+                        isLoading = parentId != null
+                    )
+
+                    if (parentId != null) {
+                        loadChildren(parentId)
+                    }
+                }
+        }
     }
 
-    private fun loadChildren() {
-        viewModelScope.launch {
+    private fun loadChildren(parentId: String) {
+        childrenJob = viewModelScope.launch {
             var operation = "AuthRepository.currentUserId"
 
             uiState = uiState.copy(
@@ -112,17 +130,6 @@ class MyChildrenViewModel : ViewModel() {
             )
 
             try {
-                val parentId = authRepository.currentUserId
-                    ?: throw IllegalStateException(
-                        "Please sign in as a parent."
-                    )
-
-                if (authRepository.isAnonymous) {
-                    throw IllegalStateException(
-                        "Please sign in as a parent."
-                    )
-                }
-
                 operation = "ChildRepository.getChildren()"
 
                 childRepository.getChildren(parentId)
@@ -136,7 +143,7 @@ class MyChildrenViewModel : ViewModel() {
                                 taskAssignmentRepository
                                     .getForChild(child.childId)
                                     .first()
-                            } catch (exception: Exception) {
+                            } catch (exception: CancellationException) {
                                 Log.e(
                                     "MyChildrenViewModel",
                                     "FAILED: TaskAssignmentRepository.getForChild()",
@@ -171,7 +178,7 @@ class MyChildrenViewModel : ViewModel() {
                                 avatar = "🧒",
                                 activeTasks = activeTasks,
                                 stars = balance?.availableStars ?: 0,
-                                avatarColor = child.avatarColor
+                                avatarColor = child.favoriteColor
                             )
                         }
 

@@ -23,6 +23,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
+import android.util.Log
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -62,6 +66,11 @@ import com.example.tinysteps_1.data.repository.ChildRepository
 import com.example.tinysteps_1.data.repository.PairingCodeRepository
 import com.google.firebase.Timestamp
 import java.util.Date
+import java.security.SecureRandom
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collect
+import com.example.tinysteps_1.data.model.PairingRequest
+import com.example.tinysteps_1.data.repository.PairingRequestRepository
 
 
 
@@ -73,141 +82,133 @@ data class LinkDeviceUiState(
     val remainingSeconds: Int = 600,
     val isLoading: Boolean = false,
     val isCodeReady: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val pendingRequests: List<PairingRequest> = emptyList(),
+    val isApproving: Boolean = false,
+    val isLinked: Boolean = false
 )
 
 class LinkDeviceViewModel : ViewModel() {
-
     private val childRepository = ChildRepository()
     private val pairingCodeRepository = PairingCodeRepository()
+    private val pairingRequestRepository = PairingRequestRepository()
+    private val random = SecureRandom()
 
     var uiState by mutableStateOf(LinkDeviceUiState())
         private set
 
     private var timerJob: Job? = null
+    private var requestsJob: Job? = null
+    private var generationJob: Job? = null
+    private var expiresAtMillis = 0L
 
     fun initialize(childId: String) {
+        if (uiState.childId == childId && (uiState.isLoading || uiState.isCodeReady || uiState.isLinked)) return
+        if (uiState.isApproving) return
+        generationJob?.cancel()
         timerJob?.cancel()
-        uiState = LinkDeviceUiState(
-            childId = childId,
-            isLoading = true
-        )
-
-        viewModelScope.launch {
-            try {
-                require(childId.isNotBlank()) {
-                    "Child ID is missing."
-                }
-
-                val child = childRepository.getChild(childId)
-                    ?: throw IllegalStateException("Child not found.")
-
-                uiState = uiState.copy(
-                    childName = child.name,
-                    isLoading = true,
-                    errorMessage = null
-                )
-
-                val code = createAndSaveCode(childId)
-
-                uiState = uiState.copy(
-                    pairingCode = code,
-                    remainingSeconds = 600,
-                    isLoading = false,
-                    isCodeReady = true,
-                    errorMessage = null
-                )
-
-                startCountdownTimer()
-
-            } catch (e: Exception) {
-                uiState = uiState.copy(
-                    isLoading = false,
-                    isCodeReady = false,
-                    pairingCode = "",
-                    remainingSeconds = 0,
-                    errorMessage = e.localizedMessage
-                        ?: "Unable to create a pairing code."
-                )
-            }
-        }
+        requestsJob?.cancel()
+        uiState = LinkDeviceUiState(childId = childId, isLoading = true)
+        generate(childId, true)
     }
 
     fun generateNewCode() {
-        val childId = uiState.childId
-        if (childId.isBlank() || uiState.isLoading) return
+        if (uiState.childId.isBlank() || uiState.isLoading || uiState.isApproving || uiState.isLinked) return
+        generate(uiState.childId, false)
+    }
 
+    private fun generate(childId: String, loadChild: Boolean) {
+        generationJob?.cancel()
         timerJob?.cancel()
-
-        viewModelScope.launch {
-            uiState = uiState.copy(
-                isLoading = true,
-                isCodeReady = false,
-                errorMessage = null
-            )
-
+        requestsJob?.cancel()
+        uiState = uiState.copy(isLoading = true, isCodeReady = false,
+            pairingCode = "", pendingRequests = emptyList(), errorMessage = null)
+        generationJob = viewModelScope.launch {
             try {
-                val code = createAndSaveCode(childId)
-
-                uiState = uiState.copy(
-                    pairingCode = code,
-                    remainingSeconds = 600,
-                    isLoading = false,
-                    isCodeReady = true,
-                    errorMessage = null
-                )
-
+                require(childId.isNotBlank()) { "Child ID is missing." }
+                if (loadChild) {
+                    val child = childRepository.getChild(childId) ?: error("Child not found.")
+                    uiState = uiState.copy(childName = child.name)
+                }
+                val code = (100000 + random.nextInt(900000)).toString()
+                val hash = PairingCodeRepository.hashCode(code)
+                val expiry = System.currentTimeMillis() + 9 * 60 * 1000L + 50_000L
+                pairingCodeRepository.createCode(childId, hash, Timestamp(Date(expiry)))
+                expiresAtMillis = expiry
+                uiState = uiState.copy(pairingCode = code, remainingSeconds = secondsLeft(),
+                    isLoading = false, isCodeReady = true)
+                observeRequests(hash)
                 startCountdownTimer()
-
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                uiState = uiState.copy(
-                    isLoading = false,
-                    isCodeReady = false,
-                    pairingCode = "",
-                    remainingSeconds = 0,
-                    errorMessage = e.localizedMessage
-                        ?: "Unable to generate a new pairing code."
-                )
+                uiState = uiState.copy(isLoading = false, isCodeReady = false,
+                    remainingSeconds = 0, errorMessage = e.localizedMessage ?: "Unable to create a pairing code.")
             }
         }
     }
 
-    private suspend fun createAndSaveCode(childId: String): String {
-        val code = (100000..999999).random().toString()
-        val codeHash = PairingCodeRepository.hashCode(code)
-
-        val expiresAt = Timestamp(
-            Date(System.currentTimeMillis() + 10 * 60 * 1000L)
-        )
-
-        pairingCodeRepository.createCode(
-            childId = childId,
-            codeHash = codeHash,
-            expiresAt = expiresAt
-        )
-
-        return code
+    private fun observeRequests(hash: String) {
+        requestsJob?.cancel()
+        requestsJob = viewModelScope.launch {
+            try {
+                Log.d("TinyStepsPairing", "Listening for pairing requests")
+                pairingRequestRepository.observePendingRequests(hash).collect { requests ->
+                    Log.d("TinyStepsPairing", "Pending requests received: ${requests.size}")
+                    if (!uiState.isLinked && uiState.isCodeReady && secondsLeft() > 0) {
+                        uiState = uiState.copy(pendingRequests = requests.filter {
+                            it.codeHash == hash && it.requestId.isNotBlank() && it.requestId == it.deviceUid
+                        })
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("TinyStepsPairing", "Pairing request listener failed", e)
+                uiState = uiState.copy(errorMessage = e.localizedMessage ?: "Unable to load pairing requests.")
+            }
+        }
     }
+
+    fun approveRequest(requestId: String) {
+        val state = uiState
+        if (state.isApproving || state.isLinked || !state.isCodeReady || secondsLeft() <= 0) return
+        if (state.pendingRequests.none { it.requestId == requestId }) return
+        uiState = state.copy(isApproving = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                pairingRequestRepository.approveRequest(requestId, state.childId)
+                timerJob?.cancel()
+                requestsJob?.cancel()
+                uiState = uiState.copy(isApproving = false, isLinked = true,
+                    isCodeReady = false, pendingRequests = emptyList())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("TinyStepsPairing", "Approval failed", e)
+                uiState = uiState.copy(isApproving = false,
+                    errorMessage = e.localizedMessage ?: "Unable to approve the device.")
+            }
+        }
+    }
+
+    private fun secondsLeft(): Int = ((expiresAtMillis - System.currentTimeMillis() + 999L) / 1000L)
+        .coerceAtLeast(0L).toInt()
 
     private fun startCountdownTimer() {
         timerJob?.cancel()
-
         timerJob = viewModelScope.launch {
-            while (uiState.remainingSeconds > 0) {
-                delay(1000L)
-
-                if (uiState.remainingSeconds > 0) {
-                    uiState = uiState.copy(
-                        remainingSeconds = uiState.remainingSeconds - 1
-                    )
+            while (true) {
+                val remaining = secondsLeft()
+                uiState = uiState.copy(remainingSeconds = remaining)
+                if (remaining == 0) {
+                    requestsJob?.cancel()
+                    uiState = uiState.copy(isCodeReady = false, pendingRequests = emptyList())
+                    break
                 }
+                delay(1000L)
             }
         }
-    }
-
-    override fun onCleared() {
-        timerJob?.cancel()
-        super.onCleared()
     }
 }
 
@@ -227,6 +228,7 @@ fun LinkDeviceRoute(
     LinkDeviceScreen(
         uiState = viewModel.uiState,
         onGenerateNewCode = viewModel::generateNewCode,
+        onApproveRequest = viewModel::approveRequest,
         onDone = onDone,
         onBack = onBack,
         modifier = modifier
@@ -239,8 +241,35 @@ fun LinkDeviceScreen(
     onGenerateNewCode: () -> Unit,
     onDone: () -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onApproveRequest: (String) -> Unit = {}
 ) {
+    var dismissedRequestId by remember(uiState.pairingCode) { mutableStateOf<String?>(null) }
+    val pendingRequest = uiState.pendingRequests.firstOrNull { it.requestId != dismissedRequestId }
+    if (pendingRequest != null && uiState.isCodeReady && !uiState.isLinked && uiState.remainingSeconds > 0) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!uiState.isApproving) dismissedRequestId = pendingRequest.requestId
+            },
+            title = { Text("Device linking request") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("A device is requesting to link to ${uiState.childName}'s account.")
+                    uiState.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onApproveRequest(pendingRequest.requestId) }, enabled = !uiState.isApproving) {
+                    Text(if (uiState.isApproving) "Approving…" else "Approve")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { dismissedRequestId = pendingRequest.requestId }, enabled = !uiState.isApproving) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -332,12 +361,42 @@ fun LinkDeviceScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Countdown Timer Display
-                CountdownDisplay(remainingSeconds = uiState.remainingSeconds)
+                if (!uiState.isLinked) {
+                    CountdownDisplay(remainingSeconds = uiState.remainingSeconds)
+                }
 
                 Spacer(modifier = Modifier.height(24.dp))
 
                 // Numbered Pairing Instruction Card
                 PairingInstructionCard(childName = uiState.childName)
+
+                uiState.errorMessage?.let { message ->
+                    Spacer(Modifier.height(12.dp))
+                    Text(message, color = MaterialTheme.colorScheme.error)
+                }
+                Spacer(Modifier.height(16.dp))
+                if (uiState.isLinked) {
+                    Text("Device connected successfully!", color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold)
+                } else if (uiState.isCodeReady && uiState.remainingSeconds > 0) {
+                    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF1FAF4))) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Device requests", fontWeight = FontWeight.Bold)
+                            if (uiState.pendingRequests.isEmpty()) {
+                                Text("Waiting for your child's request…")
+                            }
+                            uiState.pendingRequests.forEach { request ->
+                                Text("Request ID: ${request.requestId}", style = MaterialTheme.typography.bodySmall)
+                                Button(onClick = { onApproveRequest(request.requestId) },
+                                    enabled = !uiState.isApproving,
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (uiState.isApproving) "Approving…" else "Approve")
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.weight(1f, fill = false))
                 Spacer(modifier = Modifier.height(36.dp))
@@ -351,6 +410,7 @@ fun LinkDeviceScreen(
                 ) {
                     OutlinedButton(
                         onClick = onGenerateNewCode,
+                        enabled = !uiState.isApproving && !uiState.isLinked,
                         modifier = Modifier
                             .weight(1f)
                             .height(56.dp),
@@ -372,6 +432,7 @@ fun LinkDeviceScreen(
 
                     Button(
                         onClick = onDone,
+                        enabled = !uiState.isApproving,
                         modifier = Modifier
                             .weight(1f)
                             .height(56.dp),

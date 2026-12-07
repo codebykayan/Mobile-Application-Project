@@ -38,8 +38,14 @@ class ChildRepository {
             .whereEqualTo("parentId", parentId)
             .snapshots()
             .map { snapshot ->
-                snapshot.toObjects<Child>()
-                    .filter { !it.isArchived }
+                snapshot.documents
+                    .filter { document ->
+                        document.getBoolean("archived") != true &&
+                                document.getBoolean("isArchived") != true
+                    }
+                    .mapNotNull { document ->
+                        document.toObject(Child::class.java)
+                    }
             }
     }
 

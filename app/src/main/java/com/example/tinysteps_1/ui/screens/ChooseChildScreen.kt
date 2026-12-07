@@ -116,7 +116,7 @@ class ChooseChildViewModel : ViewModel() {
                             id = child.childId,
                             name = child.name,
                             age = child.age,
-                            avatarColor = child.avatarColor
+                            avatarColor = child.favoriteColor
                         )
                     }
 
