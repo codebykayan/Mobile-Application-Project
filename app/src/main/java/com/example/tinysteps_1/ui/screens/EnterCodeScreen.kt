@@ -141,7 +141,7 @@ class EnterCodeViewModel : ViewModel() {
             } catch (e: Exception) {
                 uiState = uiState.copy(
                     isLoading = false,
-                    errorMessage = e.localizedMessage ?: "Unable to submit pairing request"
+                    errorMessage = "Oops! This code doesn't work. Ask your parent for a new code and try again."
                 )
             }
         }

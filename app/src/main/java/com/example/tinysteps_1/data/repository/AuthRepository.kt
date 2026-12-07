@@ -8,6 +8,11 @@ import com.google.firebase.auth.EmailAuthProvider
 import com.example.tinysteps_1.data.model.Teacher
 import com.example.tinysteps_1.data.model.UserRole
 import com.google.firebase.firestore.firestore
+import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 class AuthRepository {
 
     private val auth = Firebase.auth
@@ -18,6 +23,22 @@ class AuthRepository {
 
     val isAnonymous: Boolean
         get() = auth.currentUser?.isAnonymous == true
+    fun observeCurrentUserId(): Flow<String?> = callbackFlow {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            val user = firebaseAuth.currentUser
+
+            trySend(
+                if (user?.isAnonymous == false) user.uid
+                else null
+            )
+        }
+
+        auth.addAuthStateListener(listener)
+
+        awaitClose {
+            auth.removeAuthStateListener(listener)
+        }
+    }.distinctUntilChanged()
 
     suspend fun signInAnonymously(): String {
         val existingUser = auth.currentUser

@@ -168,7 +168,7 @@ fun AppNavigation(
             MyChildrenRoute(
                 viewModel = viewModel,
                 onChildClick = { childId ->
-                    navController.navigate("child_report/$childId")
+                    navController.navigate("add_edit_child?childId=$childId")
                 },
                 onAddChild = {
                     navController.navigate("add_edit_child?childId=new")
