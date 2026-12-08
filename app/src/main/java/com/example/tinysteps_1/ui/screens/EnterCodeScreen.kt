@@ -1,4 +1,3 @@
-
 package com.example.tinysteps_1.ui.screens
 
 import androidx.compose.foundation.background
@@ -56,6 +55,7 @@ import com.example.tinysteps_1.R
 import com.example.tinysteps_1.data.repository.AuthRepository
 import com.example.tinysteps_1.data.repository.PairingRequestRepository
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import java.security.MessageDigest
@@ -100,6 +100,33 @@ class EnterCodeViewModel : ViewModel() {
     var uiState by mutableStateOf(EnterCodeUiState())
         private set
 
+    init {
+        restoreExistingPairing()
+    }
+
+    private fun restoreExistingPairing() {
+        val auth = AuthRepository()
+        val uid = auth.currentUserId ?: return
+        if (!auth.isAnonymous) return
+        uiState = uiState.copy(isLoading = true)
+        viewModelScope.launch {
+            try {
+                val request = PairingRequestRepository().getRequest(uid)
+                if (request != null && request.deviceUid == uid && request.requestId == uid &&
+                    request.status in listOf("approved", "pending")) {
+                    uiState = uiState.copy(isLoading = false, requestId = uid)
+                    observeApproval(uid)
+                } else {
+                    uiState = uiState.copy(isLoading = false)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(isLoading = false, errorMessage = "Unable to check existing device connection. Please try again.")
+            }
+        }
+    }
+
     fun onDigitEntered(digit: Int) {
         if (!uiState.isLoading && uiState.requestId == null && uiState.enteredCode.length < 6) {
             val updatedCode = uiState.enteredCode + digit
@@ -127,7 +154,19 @@ class EnterCodeViewModel : ViewModel() {
         viewModelScope.launch {
             uiState = uiState.copy(isLoading = true, errorMessage = null)
             try {
-                AuthRepository().signInAnonymously()
+                val auth = AuthRepository()
+                if (!auth.isAnonymous || auth.currentUserId == null) {
+                    auth.signInAnonymously()
+                }
+                val uid = auth.currentUserId ?: error("Child sign-in failed")
+                check(auth.isAnonymous) { "Child account required" }
+                val existing = PairingRequestRepository().getRequest(uid)
+                if (existing != null && existing.deviceUid == uid && existing.requestId == uid &&
+                    existing.status in listOf("approved", "pending")) {
+                    uiState = uiState.copy(isLoading = false, requestId = uid)
+                    observeApproval(uid)
+                    return@launch
+                }
 
                 val bytes = MessageDigest.getInstance("SHA-256")
                     .digest(code.toByteArray(Charsets.UTF_8))
@@ -138,6 +177,8 @@ class EnterCodeViewModel : ViewModel() {
                 val requestId = PairingRequestRepository().createRequest(codeHash)
                 uiState = uiState.copy(isLoading = false, requestId = requestId)
                 observeApproval(requestId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 uiState = uiState.copy(
                     isLoading = false,
@@ -206,6 +247,8 @@ class EnterCodeViewModel : ViewModel() {
                             }
                         }
                     }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 uiState = uiState.copy(
                     isConnected = false,

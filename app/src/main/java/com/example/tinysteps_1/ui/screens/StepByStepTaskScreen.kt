@@ -26,7 +26,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,75 +44,250 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.repository.ChildRepository
+import com.example.tinysteps_1.data.repository.StepProgressRepository
+import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
+import com.example.tinysteps_1.data.repository.TaskRepository
+import com.example.tinysteps_1.data.repository.TaskStepRepository
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 data class StepByStepTaskUiState(
-    val taskId: String = "t1",
-    val childId: String = "1",
-    val taskTitle: String = "Get Ready for School",
-    val currentStepIndex: Int = 5,
+    val taskId: String = "",
+    val childId: String = "",
+    val assignmentId: String = "",
+    val taskTitle: String = "Task",
+    val currentStepIndex: Int = 0,
     val steps: List<TaskStepUi> = emptyList(),
-    val isLoading: Boolean = false,
-    val errorMessage: String? = null
+    val isLoading: Boolean = true,
+    val isSubmitting: Boolean = false,
+    val errorMessage: String? = null,
+    val isCompleted: Boolean = false
 )
 
 class StepByStepTaskViewModel : ViewModel() {
-    private val defaultSchoolSteps = listOf(
-        TaskStepUi("s1", "Make your bed", stepNumber = 1, iconEmoji = "🛏️", isCompleted = true, hint = "Pull up sheets and arrange pillows"),
-        TaskStepUi("s2", "Brush your teeth", stepNumber = 2, iconEmoji = "🪥", isCompleted = true, hint = "Use toothpaste and brush for 2 minutes"),
-        TaskStepUi("s3", "Wash your face", stepNumber = 3, iconEmoji = "🧼", isCompleted = true, hint = "Use warm water and soft towel"),
-        TaskStepUi("s4", "Put on your clothes", stepNumber = 4, iconEmoji = "👕", isCompleted = true, hint = "School uniform and blue socks"),
-        TaskStepUi("s5", "Eat your breakfast", stepNumber = 5, iconEmoji = "🥣", isCompleted = true, hint = "Finish your cereal and milk"),
-        TaskStepUi("s6", "Pack your school bag", stepNumber = 6, iconEmoji = "🎒", isCompleted = false, hint = "Books, pencil case and water bottle")
-    )
-
-    private val defaultRoomSteps = listOf(
-        TaskStepUi("rs1", "Pick up your toys", stepNumber = 1, iconEmoji = "🧸", isCompleted = true, hint = "Put them in the storage box"),
-        TaskStepUi("rs2", "Fold your clothes", stepNumber = 2, iconEmoji = "👔", isCompleted = false, hint = "Put them neatly in drawers"),
-        TaskStepUi("rs3", "Make your bed", stepNumber = 3, iconEmoji = "🛏️", isCompleted = false, hint = "Tidy blankets and pillows"),
-        TaskStepUi("rs4", "Sweep the floor", stepNumber = 4, iconEmoji = "🧹", isCompleted = false, hint = "Clear away any dust")
-    )
+    private val authRepository = AuthRepository()
+    private val childRepository = ChildRepository()
+    private val taskAssignmentRepository = TaskAssignmentRepository()
+    private val taskRepository = TaskRepository()
+    private val taskStepRepository = TaskStepRepository()
+    private val stepProgressRepository = StepProgressRepository()
 
     var uiState by mutableStateOf(StepByStepTaskUiState())
         private set
 
+    private var loadJob: Job? = null
+
+    /**
+     * Initializes the screen by validating the linked child and assigned task using getAssignedTask(),
+     * restoring the first incomplete step using persisted progress.
+     */
     fun initialize(taskId: String, childId: String) {
-        val (title, stepsList) = when (taskId) {
-            "t2" -> Pair("Clean My Room", defaultRoomSteps)
-            else -> Pair("Get Ready for School", defaultSchoolSteps)
+        if (uiState.taskId == taskId && uiState.childId == childId && !uiState.isLoading && uiState.errorMessage == null) {
+            return
         }
 
-        val firstIncompleteIndex = stepsList.indexOfFirst { !it.isCompleted }.let { if (it == -1) stepsList.size - 1 else it }
+        loadJob?.cancel()
+
+        if (taskId.isBlank() || childId.isBlank()) {
+            uiState = StepByStepTaskUiState(taskId = taskId, childId = childId, isLoading = false, errorMessage = "Invalid task or child ID.")
+            return
+        }
 
         uiState = StepByStepTaskUiState(
             taskId = taskId,
             childId = childId,
-            taskTitle = title,
-            currentStepIndex = firstIncompleteIndex,
-            steps = stepsList
+            isLoading = true,
+            errorMessage = null
         )
+
+        loadJob = viewModelScope.launch {
+            try {
+                val userId = authRepository.currentUserId
+                if (userId == null) {
+                    uiState = uiState.copy(
+                        isLoading = false,
+                        errorMessage = "Please sign in to continue."
+                    )
+                    return@launch
+                }
+
+                val isAnon = authRepository.isAnonymous
+
+                // Validate linked child against childId
+                if (isAnon) {
+                    val linkedChild = childRepository.getLinkedChild()
+                    if (linkedChild == null || linkedChild.childId != childId) {
+                        uiState = uiState.copy(
+                            isLoading = false,
+                            errorMessage = "Linked child does not match the requested child ID."
+                        )
+                        return@launch
+                    }
+                } else {
+                    val child = childRepository.getChild(childId)
+                    if (child == null) {
+                        uiState = uiState.copy(
+                            isLoading = false,
+                            errorMessage = "Child profile not found."
+                        )
+                        return@launch
+                    }
+                }
+
+                val assignments = taskAssignmentRepository.getForChild(childId).first()
+                val assignment = assignments.find { it.taskId == taskId }
+                if (assignment == null) {
+                    uiState = uiState.copy(
+                        isLoading = false,
+                        errorMessage = "Task assignment not found for this child."
+                    )
+                    return@launch
+                }
+
+                val assignmentId = assignment.assignmentId
+
+                // Retrieve actual task using getAssignedTask()
+                var taskTitle = "Task"
+                try {
+                    val taskObj = taskRepository.getAssignedTask(taskId)
+                    if (taskObj != null) {
+                        taskTitle = taskObj.title
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                }
+
+                try {
+                    val steps = taskStepRepository.getSteps(taskId).first()
+                    val progressList = stepProgressRepository.getProgress(assignmentId).first()
+                    val completedStepIds = progressList.filter { it.completed }.map { it.stepId }.toSet()
+
+                    val stepsUi = steps.mapIndexed { index, step ->
+                        TaskStepUi(
+                            id = step.stepId,
+                            instruction = step.instruction,
+                            stepNumber = index + 1,
+                            iconEmoji = step.imageUri ?: "🎒",
+                            isCompleted = step.stepId in completedStepIds,
+                            hint = step.detail
+                        )
+                    }
+
+                    // Restore the first actual incomplete step
+                    val firstIncompleteIndex = stepsUi.indexOfFirst { !it.isCompleted }
+                    val currentIndex = if (firstIncompleteIndex == -1) {
+                        if (stepsUi.isNotEmpty()) stepsUi.size - 1 else 0
+                    } else {
+                        firstIncompleteIndex
+                    }
+
+                    val isDone = assignment.status == "COMPLETED" || firstIncompleteIndex == -1
+
+                    uiState = uiState.copy(
+                        assignmentId = assignmentId,
+                        taskTitle = taskTitle,
+                        steps = stepsUi,
+                        currentStepIndex = currentIndex,
+                        isLoading = false,
+                        errorMessage = null,
+                        isCompleted = isDone
+                    )
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    uiState = uiState.copy(
+                        isLoading = false,
+                        errorMessage = e.localizedMessage ?: "Failed to load task steps."
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = e.localizedMessage ?: "Failed to initialize task."
+                )
+            }
+        }
     }
 
-    fun completeCurrentStep(): Boolean {
-        val currentIndex = uiState.currentStepIndex
-        val updatedSteps = uiState.steps.mapIndexed { idx, step ->
-            if (idx == currentIndex) step.copy(isCompleted = true) else step
+    /**
+     * Saves completed steps using StepProgressRepository.markDone, preventing submission of already completed steps
+     * and re-reading persisted progress after markDone. Advances to next actual incomplete step.
+     * Verifies persisted COMPLETED assignment status before navigating to TaskCompleted.
+     */
+    fun completeCurrentStep(onFinished: () -> Unit) {
+        if (uiState.isLoading || uiState.isSubmitting || uiState.isCompleted) return
+        val currentStep = uiState.steps.getOrNull(uiState.currentStepIndex) ?: return
+        if (currentStep.isCompleted) return
+        val assignmentId = uiState.assignmentId
+
+        if (assignmentId.isBlank()) {
+            uiState = uiState.copy(errorMessage = "Assignment ID is missing.")
+            return
         }
 
-        return if (currentIndex < updatedSteps.size - 1) {
-            uiState = uiState.copy(
-                steps = updatedSteps,
-                currentStepIndex = currentIndex + 1
-            )
-            false
-        } else {
-            uiState = uiState.copy(
-                steps = updatedSteps
-            )
-            true
+        uiState = uiState.copy(isSubmitting = true, errorMessage = null)
+
+        viewModelScope.launch {
+            try {
+                // Save completed step using StepProgressRepository.markDone()
+                stepProgressRepository.markDone(assignmentId, currentStep.id)
+
+                // Re-read persisted step progress and assignment status after markDone()
+                val progressList = stepProgressRepository.getProgress(assignmentId).first()
+                val completedStepIds = progressList.filter { it.completed }.map { it.stepId }.toSet()
+
+                val updatedSteps = uiState.steps.map { step ->
+                    step.copy(isCompleted = step.id in completedStepIds || step.id == currentStep.id)
+                }
+
+                // Find next actual incomplete step instead of simply currentStepIndex + 1
+                val nextIncompleteIndex = updatedSteps.indexOfFirst { !it.isCompleted }
+
+                if (nextIncompleteIndex != -1) {
+                    uiState = uiState.copy(
+                        steps = updatedSteps,
+                        currentStepIndex = nextIncompleteIndex,
+                        isSubmitting = false
+                    )
+                } else {
+                    // Verify persisted assignment completion before navigating to TaskCompleted
+                    val assignments = taskAssignmentRepository.getForChild(uiState.childId).first()
+                    val assignment = assignments.find { it.assignmentId == assignmentId }
+                    val isReallyCompleted = assignment?.status == "COMPLETED" && updatedSteps.all { it.isCompleted }
+                    uiState = uiState.copy(
+                        steps = updatedSteps,
+                        isSubmitting = false,
+                        isCompleted = isReallyCompleted
+                    )
+
+                    if (isReallyCompleted) {
+                        onFinished()
+                    } else {
+                        uiState = uiState.copy(errorMessage = "Task completion pending verification.")
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isSubmitting = false,
+                    errorMessage = e.localizedMessage ?: "Failed to save step progress."
+                )
+            }
         }
+    }
+
+    fun retry(taskId: String, childId: String) {
+        initialize(taskId, childId)
     }
 }
 
@@ -133,10 +307,14 @@ fun StepByStepTaskRoute(
     StepByStepTaskScreen(
         uiState = viewModel.uiState,
         onDone = {
-            val isFinished = viewModel.completeCurrentStep()
-            if (isFinished) {
-                onTaskCompleted(viewModel.uiState.taskId, viewModel.uiState.childId)
-            }
+            viewModel.completeCurrentStep(
+                onFinished = {
+                    onTaskCompleted(taskId, childId)
+                }
+            )
+        },
+        onRetry = {
+            viewModel.retry(taskId, childId)
         },
         onClose = onClose,
         modifier = modifier
@@ -147,6 +325,7 @@ fun StepByStepTaskRoute(
 fun StepByStepTaskScreen(
     uiState: StepByStepTaskUiState,
     onDone: () -> Unit,
+    onRetry: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -163,6 +342,49 @@ fun StepByStepTaskScreen(
                 modifier = Modifier.align(Alignment.Center),
                 color = MaterialTheme.colorScheme.primary
             )
+        } else if (uiState.errorMessage != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = uiState.errorMessage,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = onRetry) {
+                        Text(text = "Retry")
+                    }
+                    Button(onClick = onClose) {
+                        Text(text = "Close")
+                    }
+                }
+            }
+        } else if (totalSteps == 0) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = "No steps available for this task.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                Button(onClick = onClose) {
+                    Text(text = "Close")
+                }
+            }
         } else {
             Column(
                 modifier = Modifier
@@ -258,6 +480,7 @@ fun StepByStepTaskScreen(
                 // Large Green Done Button
                 Button(
                     onClick = onDone,
+                    enabled = !uiState.isSubmitting && currentStep?.isCompleted == false,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp),
@@ -268,21 +491,29 @@ fun StepByStepTaskScreen(
                     ),
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
+                    if (uiState.isSubmitting) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.5.dp
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(id = R.string.btn_done),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
                             )
-                        )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(id = R.string.btn_done),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                        }
                     }
                 }
 
@@ -339,32 +570,23 @@ fun StepImageCard(
             contentAlignment = Alignment.Center
         ) {
             val emoji = step.iconEmoji ?: "🎒"
-            if (emoji == "🎒") {
+            // TODO: Image loading (e.g. Coil) is pending dependency integration; rendering imageUri as remote image URL is blocked.
+            val isUrl = emoji.startsWith("http://") || emoji.startsWith("https://") || emoji.contains("/")
+            if (isUrl) {
+                Text(
+                    text = "📷",
+                    fontSize = 80.sp
+                )
+            } else if (emoji == "🎒") {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    // Main Backpack 🎒
+                    // Main Backpack 🎒 only for school prep tasks, or neutral placeholder for unrelated steps
                     Text(
                         text = "🎒",
                         fontSize = 110.sp,
                         modifier = Modifier.align(Alignment.Center)
-                    )
-                    // Books 📚 bottom-left
-                    Text(
-                        text = "📚",
-                        fontSize = 44.sp,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = 36.dp, bottom = 44.dp)
-                    )
-                    // Juice Box 🧃 top-right
-                    Text(
-                        text = "🧃",
-                        fontSize = 44.sp,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(end = 40.dp, top = 36.dp)
                     )
                 }
             } else {
@@ -420,6 +642,7 @@ private fun StepByStepTaskFirstStepPreview() {
     TinyStepsTheme {
         StepByStepTaskScreen(
             uiState = StepByStepTaskUiState(
+                isLoading = false,
                 currentStepIndex = 0,
                 steps = sampleSteps
             ),
@@ -440,6 +663,7 @@ private fun StepByStepTaskInProgressPreview() {
     TinyStepsTheme {
         StepByStepTaskScreen(
             uiState = StepByStepTaskUiState(
+                isLoading = false,
                 currentStepIndex = 2,
                 steps = sampleSteps
             ),
@@ -463,6 +687,7 @@ private fun StepByStepTaskFinalStepPreview() {
     TinyStepsTheme {
         StepByStepTaskScreen(
             uiState = StepByStepTaskUiState(
+                isLoading = false,
                 currentStepIndex = 5,
                 steps = sampleSteps
             ),

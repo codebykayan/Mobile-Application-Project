@@ -1,5 +1,4 @@
-﻿
-package com.example.tinysteps_1.navigation
+﻿package com.example.tinysteps_1.navigation
 
 
 import androidx.compose.runtime.Composable
@@ -10,7 +9,12 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import android.util.Log
 import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.repository.ChildRepository
+import com.example.tinysteps_1.data.repository.PairingRequestRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import com.example.tinysteps_1.ui.screens.*
 import com.example.tinysteps_1.ui.viewmodel.SettingsViewModel
 
@@ -58,31 +62,43 @@ fun AppNavigation(
         modifier = modifier
     ) {
 
-        // Splash
+        // Splash: restore the existing device connection before showing role selection.
         composable(Routes.SPLASH) {
-            val authRepository = AuthRepository()
-
-            SplashRoute(
-                onTimeout = {
-                    val destination = when {
-                        authRepository.currentUserId == null ->
-                            Routes.ROLE_SELECTION
-
-                        authRepository.isAnonymous ->
-                            Routes.ROLE_SELECTION
-
-                        else ->
-                            Routes.PARENT_HOME
-                    }
-
-                    navController.navigate(destination) {
-                        popUpTo(Routes.SPLASH) {
-                            inclusive = true
+            SplashScreen()
+            LaunchedEffect(Unit) {
+                delay(2000L)
+                val auth = AuthRepository()
+                val uid = auth.currentUserId
+                val destination = when {
+                    uid == null -> Routes.ROLE_SELECTION
+                    !auth.isAnonymous -> Routes.PARENT_HOME
+                    else -> try {
+                        val request = PairingRequestRepository().getRequest(uid)
+                        if (request != null && request.status == "approved" &&
+                            request.deviceUid == uid && request.requestId == uid &&
+                            request.childId.isNotBlank() && request.parentId.isNotBlank()) {
+                            val child = ChildRepository().getLinkedChild()
+                                ?: error("Linked child profile not found")
+                            check(child.childId == request.childId && child.parentId == request.parentId)
+                            Log.d("TinyStepsPairing", "Existing approved child session restored")
+                            if (child.buddyId.isBlank()) "choose_buddy?childId=${child.childId}"
+                            else "child_home?childId=${child.childId}"
+                        } else {
+                            Log.d("TinyStepsPairing", "No valid approved connection; status=${request?.status}")
+                            Routes.CHILD_ENTERCODE
                         }
-                        launchSingleTop = true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e("TinyStepsPairing", "Unable to restore child session", e)
+                        Routes.CHILD_ENTERCODE
                     }
                 }
-            )
+                navController.navigate(destination) {
+                    popUpTo(Routes.SPLASH) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
         }
 
         // Role selection
@@ -879,4 +895,3 @@ private fun NavHostController.navigateToParentTab(tab: ParentTab) {
         restoreState = true
     }
 }
-

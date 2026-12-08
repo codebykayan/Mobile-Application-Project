@@ -52,10 +52,12 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.data.model.TaskStatus
+import com.example.tinysteps_1.data.repository.AuthRepository
 import com.example.tinysteps_1.data.repository.ChildRepository
 import com.example.tinysteps_1.data.repository.StarBalanceRepository
 import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
@@ -76,13 +78,11 @@ data class ChildProfileUiState(
     val childId: String = "",
     val childName: String = "",
     val age: Int = 0,
-    // The current Child model has no buddyAvatar field, so keep the existing
-    // visual avatar as a temporary UI default rather than pretending it is stored.
-    val buddyAvatar: String = "🐰",
+    val buddyAvatar: String = "👤",
     val stars: Int = 0,
     val completedTasks: Int = 0,
     val dayStreak: Int = 0,
-    val favoriteColor: Long = 0xFF2563EBL,
+    val favoriteColor: Long = 0xFF25844FL,
     val availableColors: List<Long> = listOf(
         0xFF25844F,
         0xFF3B82F6,
@@ -99,7 +99,19 @@ data class ChildProfileUiState(
 )
 
 class ChildProfileViewModel : ViewModel() {
+    private val authRepository = AuthRepository()
     private val childRepository = ChildRepository()
+    private val buddyCatalog = mapOf(
+        "b1" to "🐰",
+        "b2" to "🐻",
+        "b3" to "🐱",
+        "b4" to "🦊",
+        "b5" to "🐼",
+        "b6" to "🐸",
+        "b7" to "🦉",
+        "b8" to "🦁",
+        "b9" to "🦕"
+    )
     private val starBalanceRepository = StarBalanceRepository()
     private val taskAssignmentRepository = TaskAssignmentRepository()
 
@@ -108,9 +120,12 @@ class ChildProfileViewModel : ViewModel() {
 
     private var balanceJob: Job? = null
     private var assignmentsJob: Job? = null
-    private var currentChildId: String? = null
+    private var loadJob: Job? = null
 
     fun initialize(childId: String) {
+        loadJob?.cancel()
+        balanceJob?.cancel()
+        assignmentsJob?.cancel()
         if (childId.isBlank()) {
             uiState = uiState.copy(
                 childId = childId,
@@ -120,26 +135,25 @@ class ChildProfileViewModel : ViewModel() {
             return
         }
 
-        if (currentChildId == childId) return
-        currentChildId = childId
-
-        balanceJob?.cancel()
-        assignmentsJob?.cancel()
-
         uiState = ChildProfileUiState(
             childId = childId,
             isLoading = true,
             selectedTab = uiState.selectedTab
         )
 
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             try {
-                val child = childRepository.getChild(childId)
-                    ?: throw IllegalStateException("Child not found.")
+                val child = (if (authRepository.isAnonymous) {
+                    childRepository.getLinkedChild()
+                } else {
+                    childRepository.getChild(childId)
+                }) ?: error("Child not found.")
+                check(child.childId == childId) { "Child profile does not match requested ID." }
 
                 uiState = uiState.copy(
                     childName = child.name,
                     age = child.age,
+                    buddyAvatar = buddyCatalog[child.buddyId] ?: "👤",
                     favoriteColor = child.favoriteColor,
                     isLoading = false,
                     errorMessage = null
@@ -148,8 +162,7 @@ class ChildProfileViewModel : ViewModel() {
                 observeBalance(childId)
                 observeAssignments(childId)
             } catch (exception: Exception) {
-                // Allow initialize() to be called again after a failed load.
-                currentChildId = null
+                if (exception is CancellationException) throw exception
                 uiState = uiState.copy(
                     isLoading = false,
                     errorMessage = exception.message ?: "Unable to load child profile."
@@ -202,8 +215,6 @@ class ChildProfileViewModel : ViewModel() {
     private fun calculateCurrentStreak(completionTimes: List<Long>): Int {
         if (completionTimes.isEmpty()) return 0
 
-        // Use the device's local timezone. The streak continues if the child
-        // completed a task today or yesterday, then counts consecutive dates.
         val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
         val completedDates = completionTimes
             .map { formatter.format(Date(it)) }
@@ -230,8 +241,6 @@ class ChildProfileViewModel : ViewModel() {
     }
 
     private fun createBadges(): List<ChildBadgeUi> {
-        // Keep the badge UI, but do not unlock badges using invented rules.
-        // The team should define the official unlock criteria before this is enabled.
         return listOf(
             ChildBadgeUi("first_task", "First task", "🌟", false),
             ChildBadgeUi("four_day_streak", "4 days", "🔥", false),
@@ -242,7 +251,7 @@ class ChildProfileViewModel : ViewModel() {
 
     fun onColorSelected(colorHex: Long) {
         val childId = uiState.childId
-        if (childId.isBlank() || uiState.isSavingColor || uiState.favoriteColor == colorHex) return
+        if (childId.isBlank() || uiState.isLoading || uiState.childName.isBlank() || uiState.isSavingColor || uiState.favoriteColor == colorHex) return
 
         val previousColor = uiState.favoriteColor
         uiState = uiState.copy(
@@ -253,9 +262,16 @@ class ChildProfileViewModel : ViewModel() {
 
         viewModelScope.launch {
             try {
-                childRepository.updateFavoriteColor(childId, colorHex)
+                if (authRepository.isAnonymous) {
+                    val child = childRepository.getLinkedChild() ?: error("Child not found.")
+                    check(child.childId == childId)
+                    childRepository.updateLinkedChildColor(colorHex)
+                } else {
+                    childRepository.updateFavoriteColor(childId, colorHex)
+                }
                 uiState = uiState.copy(isSavingColor = false)
             } catch (exception: Exception) {
+                if (exception is CancellationException) throw exception
                 uiState = uiState.copy(
                     favoriteColor = previousColor,
                     isSavingColor = false,
@@ -270,6 +286,7 @@ class ChildProfileViewModel : ViewModel() {
     }
 
     override fun onCleared() {
+        loadJob?.cancel()
         balanceJob?.cancel()
         assignmentsJob?.cancel()
         super.onCleared()
@@ -353,7 +370,8 @@ fun ChildProfileScreen(
                     ChildProfileHeader(
                         name = uiState.childName.ifBlank { "Child" },
                         age = uiState.age,
-                        avatarEmoji = uiState.buddyAvatar
+                        avatarEmoji = uiState.buddyAvatar,
+                        favoriteColor = uiState.favoriteColor
                     )
 
                     Spacer(modifier = Modifier.height(24.dp))
@@ -477,13 +495,10 @@ fun ChildProfileHeader(
     name: String,
     age: Int,
     avatarEmoji: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    favoriteColor: Long = 0xFF25844F
 ) {
-    val avatarBgColor = if (avatarEmoji.contains("🐰")) {
-        Color(0xFFFEF3C7)
-    } else {
-        Color(0xFFDBEAFE)
-    }
+    val avatarBgColor = Color(favoriteColor)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
