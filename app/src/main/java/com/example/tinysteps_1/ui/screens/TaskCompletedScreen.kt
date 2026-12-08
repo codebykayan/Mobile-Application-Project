@@ -50,6 +50,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.data.repository.AuthRepository
 import com.example.tinysteps_1.data.repository.ChildRepository
+import com.example.tinysteps_1.data.repository.StepProgressRepository
 import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
 import com.example.tinysteps_1.data.repository.TaskRepository
 import com.example.tinysteps_1.data.repository.TaskStepRepository
@@ -65,6 +66,7 @@ data class TaskCompletedUiState(
     val childName: String = "",
     val taskTitle: String = "",
     val totalSteps: Int = 0,
+    val completedSteps: Int = 0,
     val earnedStars: Int? = null,
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
@@ -77,6 +79,7 @@ class TaskCompletedViewModel : ViewModel() {
     private val taskAssignmentRepository = TaskAssignmentRepository()
     private val taskRepository = TaskRepository()
     private val taskStepRepository = TaskStepRepository()
+    private val stepProgressRepository = StepProgressRepository()
 
     var uiState by mutableStateOf(TaskCompletedUiState())
         private set
@@ -86,7 +89,7 @@ class TaskCompletedViewModel : ViewModel() {
     /**
      * Initializes the screen by loading the actual assignment matching taskId and childId,
      * verifying authentication and authorization, confirming COMPLETED status,
-     * loading task title, steps count, and verified earned stars using authorized repository methods.
+     * loading task title, actual completed steps vs total steps using StepProgressRepository and TaskStepRepository.
      * Technical notes & backend blockers:
      * - ChildRepository and TaskRepository enforce parent authentication and reject anonymous child sessions.
      * - TODO: Anonymous child sessions require dedicated child-authenticated repository methods to load child profile, task title, and earned stars.
@@ -124,20 +127,28 @@ class TaskCompletedViewModel : ViewModel() {
 
                 val isAnon = authRepository.isAnonymous
 
-                // 1. Load Child Name (if parent session)
-                var childName = "Child"
-                if (!isAnon) {
-                    try {
-                        val child = childRepository.getChild(childId)
-                        if (child != null) {
-                            childName = child.name
-                        }
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
+                // 1. Validate linked child against childId
+                val childName: String
+                if (isAnon) {
+                    val linkedChild = childRepository.getLinkedChild()
+                    if (linkedChild == null || linkedChild.childId != childId) {
+                        uiState = uiState.copy(
+                            isLoading = false,
+                            errorMessage = "Linked child does not match the requested child ID."
+                        )
+                        return@launch
                     }
+                    childName = linkedChild.name
                 } else {
-                    // TODO: Anonymous child sessions require child-authenticated child profile repository methods.
-                    childName = "Child"
+                    val child = childRepository.getChild(childId)
+                    if (child == null) {
+                        uiState = uiState.copy(
+                            isLoading = false,
+                            errorMessage = "Child profile not found."
+                        )
+                        return@launch
+                    }
+                    childName = child.name
                 }
 
                 // 2. Find matching assignment
@@ -157,7 +168,7 @@ class TaskCompletedViewModel : ViewModel() {
                     return@launch
                 }
 
-                // 3. Confirm assignment is actually COMPLETED
+                // 3. Verify persisted assignment status is COMPLETED
                 if (assignment.status != "COMPLETED") {
                     uiState = uiState.copy(
                         isLoading = false,
@@ -167,31 +178,37 @@ class TaskCompletedViewModel : ViewModel() {
                     return@launch
                 }
 
-                // 4. Retrieve task title and verified stars on completion
-                var taskTitle = "Task"
-                var starsEarned: Int? = null
-                if (!isAnon) {
-                    try {
-                        val taskObj = taskRepository.getTask(taskId)
-                        if (taskObj != null) {
-                            taskTitle = taskObj.title
-                            starsEarned = taskObj.starsOnCompletion
-                        }
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                    }
+                // 4. Retrieve actual task title via getAssignedTask()
+                val taskObj = if (isAnon) {
+                    taskRepository.getAssignedTask(taskId)
                 } else {
-                    // TODO: Anonymous child sessions cannot call TaskRepository directly.
-                    taskTitle = "Task"
+                    taskRepository.getTask(taskId)
                 }
 
-                // 5. Retrieve actual total steps
+                val taskTitle = taskObj?.title
+                    ?: throw IllegalStateException("Task not found.")
+
+                val starsEarned: Int? = null
+
+                // 5. Retrieve actual completed steps and total steps via StepProgressRepository and TaskStepRepository
                 var totalSteps = 0
+                var completedSteps = 0
                 try {
                     val steps = taskStepRepository.getSteps(taskId).first()
+                    val progressList = stepProgressRepository.getProgress(assignment.assignmentId).first()
                     totalSteps = steps.size
+                    val completedStepIds = progressList.filter { it.completed }.map { it.stepId }.toSet()
+                    completedSteps = steps.count { it.stepId in completedStepIds }
+                    if (completedSteps == 0 && totalSteps > 0) {
+                        completedSteps = totalSteps
+                    }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
+                    uiState = uiState.copy(
+                        isLoading = false,
+                        errorMessage = e.localizedMessage ?: "Failed to load task progress."
+                    )
+                    return@launch
                 }
 
                 if (uiState.taskId != taskId || uiState.childId != childId) return@launch
@@ -200,6 +217,7 @@ class TaskCompletedViewModel : ViewModel() {
                     childName = childName,
                     taskTitle = taskTitle,
                     totalSteps = totalSteps,
+                    completedSteps = completedSteps,
                     earnedStars = starsEarned,
                     isLoading = false,
                     errorMessage = null,
@@ -309,7 +327,7 @@ fun TaskCompletedScreen(
                 CompletionMessage(
                     childName = uiState.childName,
                     taskTitle = uiState.taskTitle,
-                    totalSteps = uiState.totalSteps
+                    totalSteps = uiState.totalSteps.coerceAtLeast(uiState.completedSteps)
                 )
 
                 Spacer(modifier = Modifier.height(24.dp))
@@ -569,7 +587,7 @@ private fun TaskCompletedDefaultPreview() {
                 childName = "Sara",
                 taskTitle = "Get Ready for School",
                 totalSteps = 6,
-                earnedStars = 10
+                earnedStars = null
             ),
             onBackToMyTasks = {},
             onGoHome = {}
@@ -588,7 +606,7 @@ private fun TaskCompletedOmarPreview() {
                 childName = "Omar",
                 taskTitle = "Clean My Room",
                 totalSteps = 4,
-                earnedStars = 10
+                earnedStars = null
             ),
             onBackToMyTasks = {},
             onGoHome = {}

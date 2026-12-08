@@ -49,6 +49,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.repository.ChildRepository
 import com.example.tinysteps_1.data.repository.StepProgressRepository
 import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
 import com.example.tinysteps_1.data.repository.TaskRepository
@@ -78,6 +79,7 @@ data class MyTasksUiState(
 
 class MyTasksViewModel : ViewModel() {
     private val authRepository = AuthRepository()
+    private val childRepository = ChildRepository()
     private val taskAssignmentRepository = TaskAssignmentRepository()
     private val taskRepository = TaskRepository()
     private val taskStepRepository = TaskStepRepository()
@@ -89,12 +91,9 @@ class MyTasksViewModel : ViewModel() {
     private var loadJob: Job? = null
 
     /**
-     * Initializes the screen with the given childId, loading real assignments using TaskAssignmentRepository.getForChild,
-     * categorizing them into TO_DO, IN_PROGRESS, and COMPLETED, and calculating actual progress via TaskStepRepository and StepProgressRepository.
-     * Technical notes & backend blockers:
-     * - TaskRepository enforces parent authentication and rejects anonymous child sessions.
-     * - TODO: Anonymous child sessions require dedicated child-authenticated repository methods to load task titles.
-     * - TODO: Verified awarded stars per completed assignment require reliable persisted transaction records (starsOnCompletion is configured reward, not verified awarded amount).
+     * Initializes the screen with the given childId.
+     * Uses ChildRepository to validate linked child against childId,
+     * TaskRepository.getAssignedTask() for real task details, and observes actual persisted step progress independently.
      */
     fun initialize(childId: String) {
         if (uiState.childId == childId && !uiState.isLoading && uiState.errorMessage == null) {
@@ -127,6 +126,27 @@ class MyTasksViewModel : ViewModel() {
 
                 val isAnon = authRepository.isAnonymous
 
+                // Validate linked child against childId using ChildRepository
+                if (isAnon) {
+                    val linkedChild = childRepository.getLinkedChild()
+                    if (linkedChild == null || linkedChild.childId != childId) {
+                        uiState = uiState.copy(
+                            isLoading = false,
+                            errorMessage = "Linked child does not match the requested child ID."
+                        )
+                        return@launch
+                    }
+                } else {
+                    val child = childRepository.getChild(childId)
+                    if (child == null) {
+                        uiState = uiState.copy(
+                            isLoading = false,
+                            errorMessage = "Child profile not found."
+                        )
+                        return@launch
+                    }
+                }
+
                 taskAssignmentRepository.getForChild(childId)
                     .catch { e ->
                         if (uiState.childId == childId) {
@@ -146,23 +166,18 @@ class MyTasksViewModel : ViewModel() {
                         for (assignment in assignments) {
                             var taskTitle = "Task"
                             val icon = "🎒"
-                            val starsEarned: Int? = null // Do not treat taskObj.starsOnCompletion as verified awarded stars; display "Star reward unavailable".
+                            val starsEarned: Int? = null // Verified awarded stars unavailable unless backed by reliable transaction record.
 
-                            if (!isAnon) {
-                                try {
-                                    val taskObj = taskRepository.getTask(assignment.taskId)
-                                    if (taskObj != null) {
-                                        taskTitle = taskObj.title
-                                    }
-                                } catch (e: Exception) {
-                                    if (e is CancellationException) throw e
+                            try {
+                                val taskObj = taskRepository.getAssignedTask(assignment.taskId)
+                                if (taskObj != null) {
+                                    taskTitle = taskObj.title
                                 }
-                            } else {
-                                // TODO: Anonymous child sessions cannot call TaskRepository directly.
-                                taskTitle = "Task"
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
                             }
 
-                            // Calculate actual progress using TaskStepRepository and StepProgressRepository
+                            // Calculate progress using actual step data via authorized repositories
                             var currentStep = 0
                             var totalSteps = 0
                             var progressRatio = 0.0f
