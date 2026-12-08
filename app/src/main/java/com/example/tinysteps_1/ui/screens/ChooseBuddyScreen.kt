@@ -50,6 +50,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.repository.AuthRepository
 import com.example.tinysteps_1.data.repository.ChildRepository
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
 import kotlinx.coroutines.CancellationException
@@ -73,8 +74,10 @@ data class ChooseBuddyUiState(
 )
 
 class ChooseBuddyViewModel : ViewModel() {
+    private val authRepository = AuthRepository()
     private val childRepository = ChildRepository()
     private var initJob: Job? = null
+    private var confirmJob: Job? = null
 
     private val defaultBuddies = listOf(
         BuddyUi("b1", "Bunny", "🐰", 0xFFFEF3C7),
@@ -91,71 +94,163 @@ class ChooseBuddyViewModel : ViewModel() {
     var uiState by mutableStateOf(ChooseBuddyUiState(buddies = defaultBuddies))
         private set
 
+    /**
+     * Initializes the screen with the given childId.
+     * Uses ChildRepository.getLinkedChild() for anonymous child sessions or getChild() for parent sessions,
+     * without swallowing exceptions and properly validating linked child vs requested childId.
+     */
     fun initialize(childId: String) {
         initJob?.cancel()
+        confirmJob?.cancel()
+
+        if (childId.isBlank()) {
+            uiState = ChooseBuddyUiState(
+                buddies = defaultBuddies,
+                selectedBuddyId = null,
+                childId = childId,
+                isLoading = false,
+                errorMessage = "Please provide a valid child ID."
+            )
+            return
+        }
+
         uiState = ChooseBuddyUiState(
             buddies = defaultBuddies,
+            selectedBuddyId = null,
             childId = childId,
-            isLoading = true
+            isLoading = true,
+            errorMessage = null
         )
+
         initJob = viewModelScope.launch {
             try {
-                val child = childRepository.getLinkedChild()
-                    ?: error("Child profile not found")
-                check(childId.isNotBlank() && child.childId == childId) {
-                    "Child profile does not match the linked device"
+                val userId = authRepository.currentUserId
+                if (userId == null) {
+                    uiState = uiState.copy(
+                        isLoading = false,
+                        errorMessage = "Please sign in to continue."
+                    )
+                    return@launch
                 }
+
+                val isAnon = authRepository.isAnonymous
+                var savedBuddyId: String? = null
+
+                if (isAnon) {
+                    val linkedChild = childRepository.getLinkedChild()
+                    if (linkedChild == null) {
+                        uiState = uiState.copy(
+                            isLoading = false,
+                            errorMessage = "Linked child profile not found."
+                        )
+                        return@launch
+                    }
+                    if (linkedChild.childId != childId) {
+                        uiState = uiState.copy(
+                            isLoading = false,
+                            errorMessage = "Linked child ID does not match requested child ID."
+                        )
+                        return@launch
+                    }
+                    if (linkedChild.buddyId.isNotBlank()) {
+                        savedBuddyId = linkedChild.buddyId
+                    }
+                } else {
+                    val child = childRepository.getChild(childId)
+                    if (child == null) {
+                        uiState = uiState.copy(
+                            isLoading = false,
+                            errorMessage = "Child profile not found."
+                        )
+                        return@launch
+                    }
+                    if (child.buddyId.isNotBlank()) {
+                        savedBuddyId = child.buddyId
+                    }
+                }
+
                 uiState = uiState.copy(
-                    selectedBuddyId = child.buddyId.takeIf { id ->
-                        defaultBuddies.any { it.id == id }
-                    },
+                    selectedBuddyId = savedBuddyId,
                     isLoading = false,
                     errorMessage = null
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                android.util.Log.e("TinyStepsBuddy", "Unable to load child", e)
                 uiState = uiState.copy(
                     isLoading = false,
-                    childId = "",
-                    errorMessage = "We couldn't load your profile. Please try again."
+                    errorMessage = e.localizedMessage ?: "Failed to load buddy settings."
                 )
             }
         }
     }
 
     fun onBuddySelected(buddyId: String) {
-        if (uiState.isLoading || uiState.isConfirming || uiState.childId.isBlank()) return
+        if (uiState.isLoading || uiState.isConfirming || uiState.errorMessage != null) return
         if (defaultBuddies.any { it.id == buddyId }) {
-            uiState = uiState.copy(selectedBuddyId = buddyId, errorMessage = null)
+            uiState = uiState.copy(
+                selectedBuddyId = buddyId,
+                errorMessage = null
+            )
+        } else {
+            uiState = uiState.copy(errorMessage = "Please choose a valid buddy.")
         }
     }
 
+    /**
+     * Confirms the selected buddy.
+     * Uses updateBuddy() for anonymous child sessions, re-reads saved buddyId to verify persistence,
+     * and navigates only after successful verification. Prevents navigation without persistence.
+     */
     fun confirmBuddy(onSuccess: (String) -> Unit) {
         if (uiState.isLoading || uiState.isConfirming) return
+
         val childId = uiState.childId
         val buddyId = uiState.selectedBuddyId ?: return
+
         if (childId.isBlank() || defaultBuddies.none { it.id == buddyId }) return
-        uiState = uiState.copy(isConfirming = true, errorMessage = null)
-        viewModelScope.launch {
+
+        uiState = uiState.copy(
+            isConfirming = true,
+            errorMessage = null
+        )
+
+        confirmJob?.cancel()
+
+        confirmJob = viewModelScope.launch {
             try {
+                check(authRepository.isAnonymous) {
+                    "A linked child session is required."
+                }
+
                 val child = childRepository.getLinkedChild()
-                    ?: error("Child profile not found")
-                check(child.childId == childId) { "Linked child changed" }
+                    ?: error("Child not found")
+
+                check(child.childId == childId)
+
                 childRepository.updateBuddy(buddyId)
+
+                val verifiedChild = childRepository.getLinkedChild()
+
+                check(
+                    verifiedChild != null &&
+                            verifiedChild.childId == childId &&
+                            verifiedChild.buddyId == buddyId
+                ) {
+                    "Buddy persistence verification failed."
+                }
+
+                uiState = uiState.copy(isConfirming = false)
+                onSuccess(childId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                android.util.Log.e("TinyStepsBuddy", "Unable to save buddy", e)
                 uiState = uiState.copy(
                     isConfirming = false,
-                    errorMessage = "We couldn't save your buddy. Please try again."
+                    errorMessage = e.localizedMessage
+                        ?: "Failed to save buddy."
                 )
-                return@launch
             }
-            uiState = uiState.copy(isConfirming = false)
-            onSuccess(childId)
         }
     }
 }
@@ -291,7 +386,7 @@ fun ChooseBuddyScreen(
             }
 
             // Bottom Green Button ("That's me! ✓")
-            val isEnabled = uiState.selectedBuddyId != null && !uiState.isLoading && !uiState.isConfirming && uiState.childId.isNotBlank()
+            val isEnabled = uiState.selectedBuddyId != null && !uiState.isLoading && !uiState.isConfirming
             Button(
                 onClick = onContinue,
                 enabled = isEnabled,
