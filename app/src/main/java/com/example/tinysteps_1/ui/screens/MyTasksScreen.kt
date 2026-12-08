@@ -45,76 +45,213 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.repository.StepProgressRepository
+import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
+import com.example.tinysteps_1.data.repository.TaskRepository
+import com.example.tinysteps_1.data.repository.TaskStepRepository
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+data class CompletedTaskUi(
+    val id: String,
+    val title: String,
+    val starsEarned: Int?
+)
 
 data class MyTasksUiState(
-    val childId: String = "1",
+    val childId: String = "",
     val inProgressTasks: List<ChildTaskUi> = emptyList(),
     val notStartedTasks: List<ChildTaskUi> = emptyList(),
-    val completedTasks: List<ChildTaskUi> = emptyList(),
-    val isLoading: Boolean = false,
+    val completedTasks: List<CompletedTaskUi> = emptyList(),
+    val isLoading: Boolean = true,
     val errorMessage: String? = null,
     val selectedTab: ChildTab = ChildTab.MY_TASKS
 )
 
 class MyTasksViewModel : ViewModel() {
-    private val saraInProgress = listOf(
-        ChildTaskUi("t1", "Get Ready for School", "🎒", 5, 6, "5 of 6 steps", 0.83f)
-    )
-    private val saraNotStarted = listOf(
-        ChildTaskUi("t3", "Homework Time", "✏️", 0, 5, "5 steps", 0.0f)
-    )
-    private val saraCompleted = listOf(
-        ChildTaskUi("t5", "Water the Plants", "🌱", 3, 3, "3 of 3 steps", 1.0f),
-        ChildTaskUi("t4", "Set the Table", "🍽️", 3, 3, "3 of 3 steps", 1.0f)
-    )
-
-    private val omarInProgress: List<ChildTaskUi> = emptyList()
-    private val omarNotStarted = listOf(
-        ChildTaskUi("t2", "Clean My Room", "🧹", 0, 4, "4 steps", 0.0f),
-        ChildTaskUi("t3", "Homework Time", "✏️", 0, 5, "5 steps", 0.0f)
-    )
-    private val omarCompleted = listOf(
-        ChildTaskUi("t4", "Set the Table", "🍽️", 3, 3, "3 of 3 steps", 1.0f)
-    )
+    private val authRepository = AuthRepository()
+    private val taskAssignmentRepository = TaskAssignmentRepository()
+    private val taskRepository = TaskRepository()
+    private val taskStepRepository = TaskStepRepository()
+    private val stepProgressRepository = StepProgressRepository()
 
     var uiState by mutableStateOf(MyTasksUiState())
         private set
 
-    fun initialize(childId: String) {
-        if (childId == "2") {
-            uiState = MyTasksUiState(
-                childId = childId,
-                inProgressTasks = omarInProgress,
-                notStartedTasks = omarNotStarted,
-                completedTasks = omarCompleted,
-                selectedTab = ChildTab.MY_TASKS
-            )
-        } else {
-            uiState = MyTasksUiState(
-                childId = childId,
-                inProgressTasks = saraInProgress,
-                notStartedTasks = saraNotStarted,
-                completedTasks = saraCompleted,
-                selectedTab = ChildTab.MY_TASKS
-            )
-        }
-    }
+    private var loadJob: Job? = null
 
-    fun startTask(taskId: String) {
-        val target = uiState.notStartedTasks.find { it.id == taskId } ?: return
-        val updatedNotStarted = uiState.notStartedTasks.filter { it.id != taskId }
-        val updatedInProgress = uiState.inProgressTasks + target.copy(
-            currentStep = 1,
-            statusText = "1 of ${target.totalSteps} steps",
-            progressRatio = 1.0f / target.totalSteps
+    /**
+     * Initializes the screen with the given childId, loading real assignments using TaskAssignmentRepository.getForChild,
+     * categorizing them into TO_DO, IN_PROGRESS, and COMPLETED, and calculating actual progress via TaskStepRepository and StepProgressRepository.
+     * Technical notes & backend blockers:
+     * - TaskRepository enforces parent authentication and rejects anonymous child sessions.
+     * - TODO: Anonymous child sessions require dedicated child-authenticated repository methods to load task titles.
+     * - TODO: Verified awarded stars per completed assignment require reliable persisted transaction records (starsOnCompletion is configured reward, not verified awarded amount).
+     */
+    fun initialize(childId: String) {
+        if (uiState.childId == childId && !uiState.isLoading && uiState.errorMessage == null) {
+            return
+        }
+
+        loadJob?.cancel()
+
+        if (childId.isBlank()) {
+            uiState = MyTasksUiState(childId = childId, isLoading = false, errorMessage = "Invalid child ID.")
+            return
+        }
+
+        uiState = MyTasksUiState(
+            childId = childId,
+            isLoading = true,
+            errorMessage = null
         )
-        uiState = uiState.copy(
-            notStartedTasks = updatedNotStarted,
-            inProgressTasks = updatedInProgress
-        )
+
+        loadJob = viewModelScope.launch {
+            try {
+                val userId = authRepository.currentUserId
+                if (userId == null) {
+                    uiState = uiState.copy(
+                        isLoading = false,
+                        errorMessage = "Please sign in to continue."
+                    )
+                    return@launch
+                }
+
+                val isAnon = authRepository.isAnonymous
+
+                taskAssignmentRepository.getForChild(childId)
+                    .catch { e ->
+                        if (uiState.childId == childId) {
+                            uiState = uiState.copy(
+                                isLoading = false,
+                                errorMessage = e.localizedMessage ?: "Failed to load tasks."
+                            )
+                        }
+                    }
+                    .collect { assignments ->
+                        if (uiState.childId != childId) return@collect
+
+                        val notStartedList = mutableListOf<ChildTaskUi>()
+                        val inProgressList = mutableListOf<ChildTaskUi>()
+                        val completedList = mutableListOf<CompletedTaskUi>()
+
+                        for (assignment in assignments) {
+                            var taskTitle = "Task"
+                            val icon = "🎒"
+                            val starsEarned: Int? = null // Do not treat taskObj.starsOnCompletion as verified awarded stars; display "Star reward unavailable".
+
+                            if (!isAnon) {
+                                try {
+                                    val taskObj = taskRepository.getTask(assignment.taskId)
+                                    if (taskObj != null) {
+                                        taskTitle = taskObj.title
+                                    }
+                                } catch (e: Exception) {
+                                    if (e is CancellationException) throw e
+                                }
+                            } else {
+                                // TODO: Anonymous child sessions cannot call TaskRepository directly.
+                                taskTitle = "Task"
+                            }
+
+                            // Calculate actual progress using TaskStepRepository and StepProgressRepository
+                            var currentStep = 0
+                            var totalSteps = 0
+                            var progressRatio = 0.0f
+                            var statusText = "Progress unavailable"
+
+                            try {
+                                val steps = taskStepRepository.getSteps(assignment.taskId).first()
+                                val progressList = stepProgressRepository.getProgress(assignment.assignmentId).first()
+                                totalSteps = steps.size
+                                val completedStepIds = progressList.filter { it.completed }.map { it.stepId }.toSet()
+
+                                currentStep = steps.count { it.stepId in completedStepIds }
+                                if (totalSteps > 0) {
+                                    progressRatio = currentStep.toFloat() / totalSteps.toFloat()
+                                    statusText = "Step $currentStep of $totalSteps"
+                                    if (assignment.status == "IN_PROGRESS" && currentStep > 0) {
+                                        statusText = "Step $currentStep of $totalSteps · In progress"
+                                    } else if (assignment.status == "COMPLETED") {
+                                        statusText = "$totalSteps of $totalSteps steps completed"
+                                        progressRatio = 1.0f
+                                    }
+                                } else {
+                                    statusText = if (assignment.status == "COMPLETED") "Completed" else "No steps configured"
+                                    progressRatio = if (assignment.status == "COMPLETED") 1.0f else 0.0f
+                                }
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                // TODO: Backend blocker: Step progress collection failed or unavailable via repository flow.
+                                statusText = "Progress unavailable"
+                                progressRatio = 0.0f
+                            }
+
+                            when (assignment.status) {
+                                "TO_DO" -> {
+                                    notStartedList.add(
+                                        ChildTaskUi(
+                                            id = assignment.taskId,
+                                            title = taskTitle,
+                                            icon = icon,
+                                            currentStep = currentStep,
+                                            totalSteps = totalSteps,
+                                            statusText = statusText,
+                                            progressRatio = progressRatio
+                                        )
+                                    )
+                                }
+                                "IN_PROGRESS" -> {
+                                    inProgressList.add(
+                                        ChildTaskUi(
+                                            id = assignment.taskId,
+                                            title = taskTitle,
+                                            icon = icon,
+                                            currentStep = currentStep,
+                                            totalSteps = totalSteps,
+                                            statusText = statusText,
+                                            progressRatio = progressRatio
+                                        )
+                                    )
+                                }
+                                "COMPLETED" -> {
+                                    completedList.add(
+                                        CompletedTaskUi(
+                                            id = assignment.taskId,
+                                            title = taskTitle,
+                                            starsEarned = starsEarned
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        uiState = uiState.copy(
+                            childId = childId,
+                            notStartedTasks = notStartedList,
+                            inProgressTasks = inProgressList,
+                            completedTasks = completedList,
+                            isLoading = false,
+                            errorMessage = null
+                        )
+                    }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = e.localizedMessage ?: "Failed to load tasks."
+                )
+            }
+        }
     }
 
     fun onTabSelected(tab: ChildTab) {
@@ -136,10 +273,7 @@ fun MyTasksRoute(
 
     MyTasksScreen(
         uiState = viewModel.uiState,
-        onStartTask = { taskId ->
-            viewModel.startTask(taskId)
-            onOpenTask(taskId)
-        },
+        onStartTask = onOpenTask,
         onContinueTask = onOpenTask,
         onTabSelected = { tab ->
             viewModel.onTabSelected(tab)
@@ -157,7 +291,9 @@ fun MyTasksScreen(
     onTabSelected: (ChildTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isEmpty = uiState.inProgressTasks.isEmpty() &&
+    val isEmpty = !uiState.isLoading &&
+            uiState.errorMessage == null &&
+            uiState.inProgressTasks.isEmpty() &&
             uiState.notStartedTasks.isEmpty() &&
             uiState.completedTasks.isEmpty()
 
@@ -181,6 +317,21 @@ fun MyTasksScreen(
                     modifier = Modifier.align(Alignment.Center),
                     color = MaterialTheme.colorScheme.primary
                 )
+            } else if (uiState.errorMessage != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = uiState.errorMessage,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center
+                    )
+                }
             } else if (isEmpty) {
                 Column(
                     modifier = Modifier
@@ -269,7 +420,7 @@ fun MyTasksScreen(
                         }
 
                         items(uiState.completedTasks) { task ->
-                            CompletedTaskCard(taskTitle = task.title)
+                            CompletedTaskCard(task = task)
                         }
                     }
 
@@ -479,10 +630,17 @@ fun NotStartedTaskCard(
 
 @Composable
 fun CompletedTaskCard(
-    taskTitle: String,
-    starsEarned: Int = 10,
+    task: CompletedTaskUi,
     modifier: Modifier = Modifier
 ) {
+    val rewardText = if (task.starsEarned != null) {
+        stringResource(id = R.string.reward_stars_format, task.starsEarned)
+    } else {
+        "Star reward unavailable"
+    }
+    val textColor = if (task.starsEarned != null) Color(0xFFD97706) else MaterialTheme.colorScheme.onSurfaceVariant
+    val bgColor = if (task.starsEarned != null) Color(0xFFFEF3C7) else Color(0xFFF1F5F9)
+
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -516,7 +674,7 @@ fun CompletedTaskCard(
 
             // Task Title
             Text(
-                text = taskTitle,
+                text = task.title,
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold
@@ -527,18 +685,18 @@ fun CompletedTaskCard(
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            // Star Badge (+10 ★)
+            // Star Badge or Unavailable text
             Text(
-                text = stringResource(id = R.string.reward_stars_format, starsEarned),
+                text = rewardText,
                 style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 ),
-                color = Color(0xFFD97706),
+                color = textColor,
                 modifier = Modifier
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFFFEF3C7))
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .background(bgColor)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
             )
         }
     }
@@ -550,6 +708,7 @@ private fun MyTasksDefaultPreview() {
     TinyStepsTheme {
         MyTasksScreen(
             uiState = MyTasksUiState(
+                isLoading = false,
                 inProgressTasks = listOf(
                     ChildTaskUi("t1", "Get Ready for School", "🎒", 5, 6, "5 of 6 steps", 0.83f)
                 ),
@@ -557,8 +716,8 @@ private fun MyTasksDefaultPreview() {
                     ChildTaskUi("t3", "Homework Time", "✏️", 0, 5, "5 steps", 0.0f)
                 ),
                 completedTasks = listOf(
-                    ChildTaskUi("t5", "Water the Plants", "🌱", 3, 3, "3 of 3 steps", 1.0f),
-                    ChildTaskUi("t4", "Set the Table", "🍽️", 3, 3, "3 of 3 steps", 1.0f)
+                    CompletedTaskUi("t5", "Water the Plants", null),
+                    CompletedTaskUi("t4", "Set the Table", null)
                 )
             ),
             onStartTask = {},
@@ -574,12 +733,12 @@ private fun MyTasksAllCompletedPreview() {
     TinyStepsTheme {
         MyTasksScreen(
             uiState = MyTasksUiState(
+                isLoading = false,
                 inProgressTasks = emptyList(),
                 notStartedTasks = emptyList(),
                 completedTasks = listOf(
-                    ChildTaskUi("t1", "Get Ready for School", "🎒", 6, 6, "6 of 6 steps", 1.0f),
-                    ChildTaskUi("t5", "Water the Plants", "🌱", 3, 3, "3 of 3 steps", 1.0f),
-                    ChildTaskUi("t4", "Set the Table", "🍽️", 3, 3, "3 of 3 steps", 1.0f)
+                    CompletedTaskUi("t1", "Get Ready for School", null),
+                    CompletedTaskUi("t5", "Water the Plants", null)
                 )
             ),
             onStartTask = {},
@@ -595,6 +754,7 @@ private fun MyTasksEmptyPreview() {
     TinyStepsTheme {
         MyTasksScreen(
             uiState = MyTasksUiState(
+                isLoading = false,
                 inProgressTasks = emptyList(),
                 notStartedTasks = emptyList(),
                 completedTasks = emptyList()

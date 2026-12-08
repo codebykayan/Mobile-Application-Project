@@ -170,4 +170,12 @@ class ChildRepository {
             .update("buddyId", buddyId)
             .await()
     }
+    suspend fun updateLinkedChildColor(color: Long) {
+        val child = getLinkedChild()
+            ?: error("Child not found")
+
+        children.document(child.childId)
+            .update("favoriteColor", color)
+            .await()
+    }
 }
