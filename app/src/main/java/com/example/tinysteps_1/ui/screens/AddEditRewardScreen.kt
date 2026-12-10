@@ -53,6 +53,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
+import androidx.lifecycle.viewModelScope
+import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.repository.ChildRepository
+import com.example.tinysteps_1.data.repository.RewardRepository
+import com.example.tinysteps_1.data.model.UserRole
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
@@ -68,80 +79,93 @@ data class AddEditRewardUiState(
     val selectedChildIds: Set<String> = emptySet(),
     val isEditMode: Boolean = false,
     val isLoading: Boolean = false,
+    val isReady: Boolean = true,
+    val saved: Boolean = false,
     val errorMessage: String? = null
 )
 
 class AddEditRewardViewModel : ViewModel() {
-    private val defaultChildren = listOf(
-        ChildUi("1", "Sara", "🐰"),
-        ChildUi("2", "Omar", "🐻")
-    )
-
-    var uiState by mutableStateOf(AddEditRewardUiState(children = defaultChildren))
+    private val auth = AuthRepository()
+    private val rewards = RewardRepository()
+    private val children = ChildRepository()
+    private var loadJob: Job? = null
+    private var parentId: String? = null
+    var uiState by mutableStateOf(AddEditRewardUiState(isLoading = true, isReady = false))
         private set
 
     fun initialize(rewardId: String?) {
-        if (rewardId != null && rewardId.isNotBlank() && rewardId != "new") {
-            uiState = AddEditRewardUiState(
-                rewardId = rewardId,
-                name = "Ice cream trip",
-                selectedImage = "🍦",
-                starsRequired = 30,
-                children = defaultChildren,
-                selectedChildIds = setOf("1", "2"),
-                isEditMode = true
-            )
-        } else {
-            uiState = AddEditRewardUiState(
-                rewardId = null,
-                name = "",
-                selectedImage = "🍦",
-                starsRequired = 30,
-                children = defaultChildren,
-                selectedChildIds = setOf("1", "2"),
-                isEditMode = false
-            )
+        loadJob?.cancel()
+        parentId = null
+        val id = rewardId?.takeIf { it.isNotBlank() && it != "new" }
+        uiState = AddEditRewardUiState(rewardId = id, isEditMode = id != null, isLoading = true, isReady = false)
+        loadJob = viewModelScope.launch {
+            try {
+                val uid = auth.currentUserId ?: error("Please sign in as a parent first")
+                check(auth.getCurrentUserRole() == UserRole.PARENT) { "Parent account required" }
+                val reward = id?.let { rewards.getReward(it) ?: error("Reward not found") }
+                check(reward == null || (reward.parentId == uid && !reward.archived)) { "Access denied" }
+                parentId = uid
+                var first = true
+                children.getChildren(uid).collect { list ->
+                    val items = list.map { ChildUi(it.childId, it.name, "👤") }
+                    val ids = list.map { it.childId }.toSet()
+                    uiState = if (first) uiState.copy(
+                        name = reward?.name ?: "",
+                        selectedImage = reward?.image ?: "🍦",
+                        starsRequired = reward?.starsRequired ?: 30,
+                        children = items,
+                        selectedChildIds = (reward?.childIds?.toSet() ?: ids).intersect(ids),
+                        isLoading = false, isReady = true
+                    ) else uiState.copy(children = items, selectedChildIds = uiState.selectedChildIds.intersect(ids))
+                    first = false
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                uiState = uiState.copy(isLoading = false, isReady = false, errorMessage = e.message ?: "Unable to load reward")
+            }
         }
     }
 
-    fun onNameChange(newName: String) {
-        uiState = uiState.copy(name = newName, errorMessage = null)
-    }
-
-    fun onImageSelected(image: String) {
-        uiState = uiState.copy(selectedImage = image)
-    }
-
-    fun onStarsChange(newStars: Int) {
-        if (newStars >= 5) {
-            uiState = uiState.copy(starsRequired = newStars, errorMessage = null)
-        }
-    }
-
+    private fun editable() = uiState.isReady && !uiState.isLoading && !uiState.saved
+    fun onNameChange(newName: String) { if (editable()) uiState = uiState.copy(name = newName, errorMessage = null) }
+    fun onImageSelected(image: String) { if (editable()) uiState = uiState.copy(selectedImage = image) }
+    fun onStarsChange(newStars: Int) { if (editable() && newStars > 0) uiState = uiState.copy(starsRequired = newStars, errorMessage = null) }
     fun onChildSelected(childId: String) {
-        val currentSelected = uiState.selectedChildIds.toMutableSet()
-        if (currentSelected.contains(childId)) {
-            currentSelected.remove(childId)
-        } else {
-            currentSelected.add(childId)
-        }
-        uiState = uiState.copy(selectedChildIds = currentSelected, errorMessage = null)
+        if (!editable()) return
+        val ids = uiState.selectedChildIds
+        uiState = uiState.copy(selectedChildIds = if (childId in ids) ids - childId else ids + childId, errorMessage = null)
     }
-
-    fun validateAndSave(): Boolean {
-        if (uiState.name.isBlank()) {
-            uiState = uiState.copy(errorMessage = "Please enter a reward name")
-            return false
+    fun save() {
+        if (!editable()) return
+        val state = uiState
+        val error = when {
+            state.name.isBlank() -> "Please enter a reward name"
+            state.starsRequired <= 0 -> "Stars required must be greater than zero"
+            state.selectedChildIds.isEmpty() -> "Please select at least one child"
+            else -> null
         }
-        if (uiState.starsRequired <= 0) {
-            uiState = uiState.copy(errorMessage = "Stars required must be greater than zero")
-            return false
+        if (error != null) { uiState = state.copy(errorMessage = error); return }
+        performWrite {
+            val id = state.rewardId
+            if (id == null) rewards.createReward(state.name, state.selectedImage, state.starsRequired, state.selectedChildIds.toList())
+            else rewards.updateReward(id, state.name, state.selectedImage, state.starsRequired, state.selectedChildIds.toList())
         }
-        if (uiState.selectedChildIds.isEmpty()) {
-            uiState = uiState.copy(errorMessage = "Please select at least one child")
-            return false
+    }
+    fun archive() {
+        if (!editable()) return
+        val id = uiState.rewardId ?: return
+        performWrite { rewards.archiveReward(id) }
+    }
+    private fun performWrite(action: suspend () -> Unit) {
+        uiState = uiState.copy(isLoading = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                check(parentId != null && auth.currentUserId == parentId && !auth.isAnonymous) { "Parent session changed" }
+                action()
+                uiState = uiState.copy(isLoading = false, saved = true)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { uiState = uiState.copy(isLoading = false, errorMessage = e.message ?: "Unable to save reward") }
         }
-        return true
     }
 }
 
@@ -157,17 +181,17 @@ fun AddEditRewardRoute(
         viewModel.initialize(rewardId)
     }
 
+    LaunchedEffect(viewModel.uiState.saved) {
+        if (viewModel.uiState.saved) onSaveSuccess()
+    }
     AddEditRewardScreen(
         uiState = viewModel.uiState,
         onNameChange = viewModel::onNameChange,
         onImageSelected = viewModel::onImageSelected,
         onStarsChange = viewModel::onStarsChange,
         onChildSelected = viewModel::onChildSelected,
-        onSave = {
-            if (viewModel.validateAndSave()) {
-                onSaveSuccess()
-            }
-        },
+        onSave = viewModel::save,
+        onArchive = viewModel::archive,
         onBack = onBack,
         modifier = modifier
     )
@@ -182,8 +206,17 @@ fun AddEditRewardScreen(
     onChildSelected: (String) -> Unit,
     onSave: () -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onArchive: (() -> Unit)? = null
 ) {
+    var confirmArchive by remember { mutableStateOf(false) }
+    if (confirmArchive) {
+        AlertDialog(onDismissRequest = { confirmArchive = false },
+            title = { Text("Archive reward?") },
+            text = { Text("This reward will no longer appear in the rewards store.") },
+            confirmButton = { TextButton(onClick = { confirmArchive = false; onArchive?.invoke() }) { Text("Archive") } },
+            dismissButton = { TextButton(onClick = { confirmArchive = false }) { Text("Cancel") } })
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -361,7 +394,7 @@ fun AddEditRewardScreen(
             // Save Reward Button
             Button(
                 onClick = onSave,
-                enabled = !uiState.isLoading,
+                enabled = !uiState.isLoading && uiState.isReady && !uiState.saved,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp),
@@ -393,6 +426,14 @@ fun AddEditRewardScreen(
                 }
             }
 
+            if (uiState.isEditMode && onArchive != null) {
+                TextButton(onClick = { confirmArchive = true }, enabled = uiState.isReady && !uiState.isLoading && !uiState.saved, modifier = Modifier.fillMaxWidth()) {
+                    Text("Archive reward", color = MaterialTheme.colorScheme.error)
+                }
+            }
+            if (uiState.isReady && uiState.children.isEmpty()) {
+                Text("Add a child before creating a reward.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Spacer(modifier = Modifier.height(32.dp))
         }
     }

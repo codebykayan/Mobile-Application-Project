@@ -52,6 +52,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import androidx.lifecycle.viewModelScope
+import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.repository.RewardRepository
+import com.example.tinysteps_1.data.repository.RewardRequestRepository
+import com.example.tinysteps_1.data.repository.ChildRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 
 data class RewardUi(
     val id: String,
@@ -63,28 +72,78 @@ data class RewardUi(
 
 data class RewardsUiState(
     val rewards: List<RewardUi> = emptyList(),
-    val pendingRequestsCount: Int = 2,
+    val pendingRequestsCount: Int = 0,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val selectedTab: ParentTab = ParentTab.REWARDS
 )
 
 class RewardsViewModel : ViewModel() {
-    private val sampleRewards = listOf(
-        RewardUi("r1", "Ice cream trip", "🍦", 30, listOf("Sara", "Omar")),
-        RewardUi("r2", "30 min extra game time", "🎮", 20, listOf("Sara", "Omar")),
-        RewardUi("r3", "Afternoon at the park", "🌳", 50, listOf("Sara", "Omar")),
-        RewardUi("r4", "A new story book", "📚", 60, listOf("Sara"))
-    )
+    private val authRepository = AuthRepository()
+    private val rewardRepository = RewardRepository()
+    private val rewardRequestRepository = RewardRequestRepository()
+    private val childRepository = ChildRepository()
+    private var observationJob: Job? = null
 
-    var uiState by mutableStateOf(
-        RewardsUiState(
-            rewards = sampleRewards,
-            pendingRequestsCount = 2,
-            selectedTab = ParentTab.REWARDS
-        )
-    )
+    var uiState by mutableStateOf(RewardsUiState(isLoading = true))
         private set
+
+    init {
+        loadRewards()
+    }
+
+    fun loadRewards() {
+        observationJob?.cancel()
+        uiState = uiState.copy(
+            rewards = emptyList(),
+            pendingRequestsCount = 0,
+            isLoading = true,
+            errorMessage = null
+        )
+        observationJob = viewModelScope.launch {
+            try {
+                val parentId = authRepository.currentUserId
+                    ?: error("Please sign in as a parent first")
+                check(!authRepository.isAnonymous) {
+                    "Please sign in as a parent first"
+                }
+                combine(
+                    rewardRepository.observeParentRewards(),
+                    rewardRequestRepository.observeParentRequests(parentId),
+                    childRepository.getChildren(parentId)
+                ) { rewards, requests, children ->
+                    val childNames = children.associate { it.childId to it.name }
+                    val rewardItems = rewards.map { reward ->
+                        RewardUi(
+                            id = reward.rewardId,
+                            name = reward.name,
+                            image = reward.image,
+                            starsRequired = reward.starsRequired,
+                            childNames = reward.childIds.mapNotNull { childNames[it] }
+                        )
+                    }
+                    val pendingCount = requests.count { it.status == "PENDING" }
+                    Pair(rewardItems, pendingCount)
+                }.collect { (rewards, pendingCount) ->
+                    uiState = uiState.copy(
+                        rewards = rewards,
+                        pendingRequestsCount = pendingCount,
+                        isLoading = false,
+                        errorMessage = null
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    rewards = emptyList(),
+                    pendingRequestsCount = 0,
+                    isLoading = false,
+                    errorMessage = e.message ?: "Unable to load rewards"
+                )
+            }
+        }
+    }
 
     fun onTabSelected(tab: ParentTab) {
         uiState = uiState.copy(selectedTab = tab)
@@ -142,6 +201,20 @@ fun RewardsScreen(
                     modifier = Modifier.align(Alignment.Center),
                     color = MaterialTheme.colorScheme.primary
                 )
+            } else if (uiState.errorMessage != null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = uiState.errorMessage,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
             } else {
                 LazyColumn(
                     modifier = Modifier

@@ -47,6 +47,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewModelScope
+import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.repository.ChildRepository
+import com.example.tinysteps_1.data.repository.RewardRequestRepository
+import com.example.tinysteps_1.data.repository.StarBalanceRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import java.text.DateFormat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
@@ -67,7 +81,7 @@ data class RewardRequestUi(
     val rewardName: String,
     val rewardImage: String,
     val starsRequired: Int,
-    val childStars: Int,
+    val childStars: Int?,
     val requestedAt: String,
     val status: RewardRequestStatus = RewardRequestStatus.PENDING
 )
@@ -75,90 +89,104 @@ data class RewardRequestUi(
 data class RewardRequestsUiState(
     val pendingRequests: List<RewardRequestUi> = emptyList(),
     val earlierRequests: List<RewardRequestUi> = emptyList(),
-    val pendingRequestsCount: Int = 2,
+    val pendingRequestsCount: Int = 0,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
-    val selectedTab: ParentTab = ParentTab.REWARDS
+    val selectedTab: ParentTab = ParentTab.REWARDS,
+    val processingIds: Set<String> = emptySet()
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class RewardRequestsViewModel : ViewModel() {
-    private val initialPendingRequests = listOf(
-        RewardRequestUi(
-            requestId = "req1",
-            childId = "1",
-            childName = "Sara",
-            childAvatar = "🐰",
-            rewardId = "r1",
-            rewardName = "Ice cream trip",
-            rewardImage = "🍦",
-            starsRequired = 30,
-            childStars = 45,
-            requestedAt = "5 min ago",
-            status = RewardRequestStatus.PENDING
-        ),
-        RewardRequestUi(
-            requestId = "req2",
-            childId = "2",
-            childName = "Omar",
-            childAvatar = "🐻",
-            rewardId = "r2",
-            rewardName = "30 min extra game time",
-            rewardImage = "🎮",
-            starsRequired = 20,
-            childStars = 30,
-            requestedAt = "1 hour ago",
-            status = RewardRequestStatus.PENDING
-        )
-    )
+    private val authRepository = AuthRepository()
+    private val requestRepository = RewardRequestRepository()
+    private val childRepository = ChildRepository()
+    private val starRepository = StarBalanceRepository()
 
-    private val initialEarlierRequests = listOf(
-        RewardRequestUi(
-            requestId = "req3",
-            childId = "1",
-            childName = "Sara",
-            childAvatar = "🐰",
-            rewardId = "r3",
-            rewardName = "Afternoon at the park",
-            rewardImage = "🌳",
-            starsRequired = 50,
-            childStars = 45,
-            requestedAt = "2 days ago",
-            status = RewardRequestStatus.APPROVED
-        )
-    )
-
-    var uiState by mutableStateOf(
-        RewardRequestsUiState(
-            pendingRequests = initialPendingRequests,
-            earlierRequests = initialEarlierRequests,
-            pendingRequestsCount = initialPendingRequests.size,
-            selectedTab = ParentTab.REWARDS
-        )
-    )
+    var uiState by mutableStateOf(RewardRequestsUiState(isLoading = true))
         private set
 
-    fun approveRequest(requestId: String) {
-        val target = uiState.pendingRequests.find { it.requestId == requestId } ?: return
-        val updatedPending = uiState.pendingRequests.filter { it.requestId != requestId }
-        val updatedEarlier = listOf(target.copy(status = RewardRequestStatus.APPROVED)) + uiState.earlierRequests
-
-        uiState = uiState.copy(
-            pendingRequests = updatedPending,
-            earlierRequests = updatedEarlier,
-            pendingRequestsCount = updatedPending.size
-        )
+    init {
+        viewModelScope.launch {
+            try {
+                val parentId = authRepository.currentUserId
+                    ?: error("Please sign in as a parent first")
+                check(!authRepository.isAnonymous) { "Please sign in as a parent first" }
+                combine(
+                    requestRepository.observeParentRequests(parentId),
+                    childRepository.getChildren(parentId)
+                ) { requests, children -> requests to children }
+                    .flatMapLatest { (requests, children) ->
+                        val childrenById = children.associateBy { it.childId }
+                        val ids = requests.filter { it.status == "PENDING" }
+                            .map { it.childId }.distinct().filter { it in childrenById }
+                        val balances = if (ids.isEmpty()) {
+                            flowOf(emptyMap<String, Int?>())
+                        } else {
+                            combine(ids.map { id ->
+                                starRepository.observeBalance(id).map { balance ->
+                                    id to balance.availableStars.takeIf { balance.parentId == parentId }
+                                }
+                            }) { values -> values.toMap() }
+                        }
+                        balances.map { stars ->
+                            requests.sortedByDescending { it.requestedAt?.seconds ?: 0L }
+                                .mapNotNull { request ->
+                                    val status = RewardRequestStatus.values().firstOrNull {
+                                        it.name == request.status
+                                    } ?: return@mapNotNull null
+                                    RewardRequestUi(
+                                        requestId = request.requestId,
+                                        childId = request.childId,
+                                        childName = childrenById[request.childId]?.name ?: "Child unavailable",
+                                        childAvatar = "👤",
+                                        rewardId = request.rewardId,
+                                        rewardName = request.rewardName,
+                                        rewardImage = request.rewardImage,
+                                        starsRequired = request.starsRequired,
+                                        childStars = stars[request.childId],
+                                        requestedAt = request.requestedAt?.toDate()?.let {
+                                            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(it)
+                                        } ?: "Time unavailable",
+                                        status = status
+                                    )
+                                }
+                        }
+                    }.collect { requests ->
+                        val pending = requests.filter { it.status == RewardRequestStatus.PENDING }
+                        uiState = uiState.copy(
+                            pendingRequests = pending,
+                            earlierRequests = requests.filter { it.status != RewardRequestStatus.PENDING },
+                            pendingRequestsCount = pending.size,
+                            isLoading = false
+                        )
+                    }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(isLoading = false, errorMessage = e.message ?: "Unable to load requests")
+            }
+        }
     }
 
-    fun rejectRequest(requestId: String) {
-        val target = uiState.pendingRequests.find { it.requestId == requestId } ?: return
-        val updatedPending = uiState.pendingRequests.filter { it.requestId != requestId }
-        val updatedEarlier = listOf(target.copy(status = RewardRequestStatus.REJECTED)) + uiState.earlierRequests
+    fun approveRequest(requestId: String) = respond(requestId, true)
+    fun rejectRequest(requestId: String) = respond(requestId, false)
 
-        uiState = uiState.copy(
-            pendingRequests = updatedPending,
-            earlierRequests = updatedEarlier,
-            pendingRequestsCount = updatedPending.size
-        )
+    private fun respond(requestId: String, approve: Boolean) {
+        if (requestId in uiState.processingIds) return
+        if (uiState.pendingRequests.none { it.requestId == requestId }) return
+        uiState = uiState.copy(processingIds = uiState.processingIds + requestId, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                requestRepository.respondToRequest(requestId, approve)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(errorMessage = e.message ?: "Unable to respond to request")
+            } finally {
+                uiState = uiState.copy(processingIds = uiState.processingIds - requestId)
+            }
+        }
     }
 
     fun onTabSelected(tab: ParentTab) {
@@ -315,8 +343,13 @@ fun RewardRequestsScreen(
                         Spacer(modifier = Modifier.height(16.dp))
                     }
 
+                    if (uiState.errorMessage != null) {
+                        item {
+                            Text(text = uiState.errorMessage, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
                     // Pending Requests List
-                    if (uiState.pendingRequests.isEmpty() && uiState.earlierRequests.isEmpty()) {
+                    if (uiState.pendingRequests.isEmpty() && uiState.earlierRequests.isEmpty() && uiState.errorMessage == null) {
                         item {
                             Column(
                                 modifier = Modifier
@@ -346,7 +379,8 @@ fun RewardRequestsScreen(
                             RewardRequestCard(
                                 request = request,
                                 onApprove = { onApprove(request.requestId) },
-                                onReject = { onReject(request.requestId) }
+                                onReject = { onReject(request.requestId) },
+                                isProcessing = request.requestId in uiState.processingIds
                             )
                         }
 
@@ -384,7 +418,8 @@ fun RewardRequestCard(
     request: RewardRequestUi,
     onApprove: () -> Unit,
     onReject: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isProcessing: Boolean = false
 ) {
     val avatarBgColor = if (request.childAvatar.contains("🐰") || request.childName == "Sara") {
         Color(0xFFFEF3C7) // Light yellow
@@ -458,6 +493,7 @@ fun RewardRequestCard(
             ) {
                 OutlinedButton(
                     onClick = onReject,
+                    enabled = !isProcessing,
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp),
@@ -479,6 +515,7 @@ fun RewardRequestCard(
 
                 Button(
                     onClick = onApprove,
+                    enabled = !isProcessing && request.childStars != null && request.childStars >= request.starsRequired,
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp),
@@ -516,7 +553,7 @@ fun RequestRewardDetails(
     rewardName: String,
     rewardImage: String,
     starsRequired: Int,
-    childStars: Int,
+    childStars: Int?,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -558,7 +595,7 @@ fun RequestRewardDetails(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = stringResource(
+                        text = if (childStars == null) "$starsRequired stars needed · Balance unavailable" else stringResource(
                             id = R.string.request_stars_has_format,
                             starsRequired,
                             childStars

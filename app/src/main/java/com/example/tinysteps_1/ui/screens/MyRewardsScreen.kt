@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,8 +50,15 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.repository.RewardRequestRepository
+import com.example.tinysteps_1.data.repository.AuthRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
 
 data class ChildRewardRequestUi(
@@ -62,7 +70,7 @@ data class ChildRewardRequestUi(
 )
 
 data class MyRewardsUiState(
-    val childId: String = "1",
+    val childId: String = "",
     val requests: List<ChildRewardRequestUi> = emptyList(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
@@ -70,51 +78,43 @@ data class MyRewardsUiState(
 )
 
 class MyRewardsViewModel : ViewModel() {
-    private val saraRequests = listOf(
-        ChildRewardRequestUi(
-            requestId = "req1",
-            rewardName = "Ice cream trip",
-            rewardImage = "🍦",
-            status = RewardRequestStatus.PENDING,
-            parentMessage = null
-        ),
-        ChildRewardRequestUi(
-            requestId = "req2",
-            rewardName = "Afternoon at the park",
-            rewardImage = "🌳",
-            status = RewardRequestStatus.APPROVED,
-            parentMessage = "Mom: \"Let's go on Friday!\""
-        ),
-        ChildRewardRequestUi(
-            requestId = "req3",
-            rewardName = "Movie night",
-            rewardImage = "🎬",
-            status = RewardRequestStatus.REJECTED,
-            parentMessage = "Mom: \"Maybe next week, finish your homework first.\""
-        )
-    )
+    private val requestRepository = RewardRequestRepository()
+    private val authRepository = AuthRepository()
+    private var observationJob: Job? = null
 
-    private val omarRequests = listOf(
-        ChildRewardRequestUi(
-            requestId = "req4",
-            rewardName = "30 min extra game time",
-            rewardImage = "🎮",
-            status = RewardRequestStatus.PENDING,
-            parentMessage = null
-        )
-    )
-
-    var uiState by mutableStateOf(MyRewardsUiState())
+    var uiState by mutableStateOf(MyRewardsUiState(isLoading = true))
         private set
 
     fun initialize(childId: String) {
-        val requestsList = if (childId == "2") omarRequests else saraRequests
-
-        uiState = MyRewardsUiState(
-            childId = childId,
-            requests = requestsList,
-            selectedTab = ChildTab.REWARDS
-        )
+        if (uiState.childId == childId && observationJob?.isActive == true) return
+        observationJob?.cancel()
+        uiState = MyRewardsUiState(childId = childId, isLoading = true)
+        observationJob = viewModelScope.launch {
+            try {
+                require(childId.isNotBlank()) { "Please connect your child account first" }
+                check(authRepository.currentUserId != null && authRepository.isAnonymous) {
+                    "Please connect your child account first"
+                }
+                requestRepository.observeChildRequests(childId).collect { requests ->
+                    val items = requests.sortedByDescending { it.requestedAt?.toDate()?.time ?: 0L }
+                        .map { request ->
+                            ChildRewardRequestUi(
+                                requestId = request.requestId,
+                                rewardName = request.rewardName,
+                                rewardImage = request.rewardImage,
+                                status = RewardRequestStatus.valueOf(request.status),
+                                parentMessage = request.parentMessage.takeIf { it.isNotBlank() }
+                            )
+                        }
+                    uiState = uiState.copy(requests = items, isLoading = false, errorMessage = null)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(requests = emptyList(), isLoading = false,
+                    errorMessage = e.message ?: "Unable to load your rewards")
+            }
+        }
     }
 
     fun onTabSelected(tab: ChildTab) {
@@ -141,7 +141,8 @@ fun MyRewardsRoute(
             viewModel.onTabSelected(tab)
             onTabSelected(tab)
         },
-        modifier = modifier
+        modifier = modifier,
+        onRetry = { viewModel.initialize(childId) }
     )
 }
 
@@ -150,7 +151,8 @@ fun MyRewardsScreen(
     uiState: MyRewardsUiState,
     onBack: () -> Unit,
     onTabSelected: (ChildTab) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRetry: () -> Unit = {}
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -209,7 +211,20 @@ fun MyRewardsScreen(
                     }
 
                     // Empty State
-                    if (uiState.requests.isEmpty()) {
+                    if (uiState.errorMessage != null) {
+                        item {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(text = uiState.errorMessage,
+                                    color = MaterialTheme.colorScheme.error,
+                                    textAlign = TextAlign.Center)
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Button(onClick = onRetry) { Text("Try again") }
+                            }
+                        }
+                    } else if (uiState.requests.isEmpty()) {
                         item {
                             Column(
                                 modifier = Modifier
@@ -261,14 +276,14 @@ fun MyRewardsScreen(
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     val noteText = buildAnnotatedString {
-                                        append("Your stars come back when a reward is ")
+                                        append("Your stars are only used when a reward is ")
                                         withStyle(
                                             style = SpanStyle(
                                                 color = Color(0xFF25844F),
                                                 fontWeight = FontWeight.Bold
                                             )
                                         ) {
-                                            append("not approved.")
+                                            append("approved.")
                                         }
                                     }
                                     Text(
