@@ -64,7 +64,7 @@ import kotlinx.coroutines.launch
 data class CompletedTaskUi(
     val id: String,
     val title: String,
-    val starsEarned: Int?
+    val starsEarned: Int? = null
 )
 
 data class MyTasksUiState(
@@ -166,12 +166,15 @@ class MyTasksViewModel : ViewModel() {
                         for (assignment in assignments) {
                             var taskTitle = "Task"
                             val icon = "🎒"
-                            val starsEarned: Int? = null // Verified awarded stars unavailable unless backed by reliable transaction record.
+                            var starsEarned: Int? = null
 
                             try {
                                 val taskObj = taskRepository.getAssignedTask(assignment.taskId)
                                 if (taskObj != null) {
                                     taskTitle = taskObj.title
+                                    if (assignment.status == "COMPLETED") {
+                                        starsEarned = taskObj.starsOnCompletion
+                                    }
                                 }
                             } catch (e: Exception) {
                                 if (e is CancellationException) throw e

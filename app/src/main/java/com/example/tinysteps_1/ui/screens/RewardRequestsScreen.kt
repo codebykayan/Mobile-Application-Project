@@ -47,6 +47,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewModelScope
+import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.repository.ChildRepository
+import com.example.tinysteps_1.data.repository.RewardRequestRepository
+import com.example.tinysteps_1.data.repository.StarBalanceRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import android.util.Log
+import com.example.tinysteps_1.data.model.RewardRequest
+import com.example.tinysteps_1.data.model.Child
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import java.text.DateFormat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
@@ -67,7 +81,7 @@ data class RewardRequestUi(
     val rewardName: String,
     val rewardImage: String,
     val starsRequired: Int,
-    val childStars: Int,
+    val childStars: Int?,
     val requestedAt: String,
     val status: RewardRequestStatus = RewardRequestStatus.PENDING
 )
@@ -75,90 +89,207 @@ data class RewardRequestUi(
 data class RewardRequestsUiState(
     val pendingRequests: List<RewardRequestUi> = emptyList(),
     val earlierRequests: List<RewardRequestUi> = emptyList(),
-    val pendingRequestsCount: Int = 2,
+    val pendingRequestsCount: Int = 0,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
-    val selectedTab: ParentTab = ParentTab.REWARDS
+    val selectedTab: ParentTab = ParentTab.REWARDS,
+    val processingIds: Set<String> = emptySet(),
+    val actionError: String? = null,
+    val detailsError: String? = null
 )
 
 class RewardRequestsViewModel : ViewModel() {
-    private val initialPendingRequests = listOf(
-        RewardRequestUi(
-            requestId = "req1",
-            childId = "1",
-            childName = "Sara",
-            childAvatar = "🐰",
-            rewardId = "r1",
-            rewardName = "Ice cream trip",
-            rewardImage = "🍦",
-            starsRequired = 30,
-            childStars = 45,
-            requestedAt = "5 min ago",
-            status = RewardRequestStatus.PENDING
-        ),
-        RewardRequestUi(
-            requestId = "req2",
-            childId = "2",
-            childName = "Omar",
-            childAvatar = "🐻",
-            rewardId = "r2",
-            rewardName = "30 min extra game time",
-            rewardImage = "🎮",
-            starsRequired = 20,
-            childStars = 30,
-            requestedAt = "1 hour ago",
-            status = RewardRequestStatus.PENDING
-        )
-    )
-
-    private val initialEarlierRequests = listOf(
-        RewardRequestUi(
-            requestId = "req3",
-            childId = "1",
-            childName = "Sara",
-            childAvatar = "🐰",
-            rewardId = "r3",
-            rewardName = "Afternoon at the park",
-            rewardImage = "🌳",
-            starsRequired = 50,
-            childStars = 45,
-            requestedAt = "2 days ago",
-            status = RewardRequestStatus.APPROVED
-        )
-    )
-
-    var uiState by mutableStateOf(
-        RewardRequestsUiState(
-            pendingRequests = initialPendingRequests,
-            earlierRequests = initialEarlierRequests,
-            pendingRequestsCount = initialPendingRequests.size,
-            selectedTab = ParentTab.REWARDS
-        )
-    )
+    private val authRepository = AuthRepository()
+    private val requestRepository = RewardRequestRepository()
+    private val childRepository = ChildRepository()
+    private val starRepository = StarBalanceRepository()
+    private var observationJob: Job? = null
+    private var requestTimeout: Job? = null
+    private var children: List<Child> = emptyList()
+    private var requests: List<RewardRequest> = emptyList()
+    private val balances = mutableMapOf<String, Int?>()
+    private val balanceJobs = mutableMapOf<String, Job>()
+    private var childrenReady = false
+    private var requestsReady = false
+    private var childrenFailed = false
+    private val failedBalances = mutableSetOf<String>()
+    private var generation = 0
+    var uiState by mutableStateOf(RewardRequestsUiState(isLoading = true))
         private set
 
-    fun approveRequest(requestId: String) {
-        val target = uiState.pendingRequests.find { it.requestId == requestId } ?: return
-        val updatedPending = uiState.pendingRequests.filter { it.requestId != requestId }
-        val updatedEarlier = listOf(target.copy(status = RewardRequestStatus.APPROVED)) + uiState.earlierRequests
+    init { loadRequests() }
 
+    fun loadRequests() {
+        if (uiState.processingIds.isNotEmpty()) return
+        val run = ++generation
+        observationJob?.cancel()
+        requestTimeout?.cancel()
+        balanceJobs.values.forEach { it.cancel() }
+        balanceJobs.clear()
+        balances.clear()
+        failedBalances.clear()
+        children = emptyList()
+        requests = emptyList()
+        childrenReady = false
+        requestsReady = false
+        childrenFailed = false
+        uiState = RewardRequestsUiState(isLoading = true, selectedTab = uiState.selectedTab)
+        observationJob = viewModelScope.launch {
+            val parentId = authRepository.currentUserId
+            if (parentId == null || authRepository.isAnonymous) {
+                uiState = uiState.copy(isLoading = false, errorMessage = "Please sign in as a parent first")
+                return@launch
+            }
+            requestTimeout = launch {
+                delay(15_000)
+                if (run == generation && !requestsReady) {
+                    uiState = uiState.copy(isLoading = false, errorMessage = "Unable to load reward requests.")
+                }
+            }
+            launch {
+                try {
+                    Log.d("TinyStepsRequests", "Requests: starting")
+                    requestRepository.observeParentRequests(parentId).collect { result ->
+                        if (run != generation) return@collect
+                        Log.d("TinyStepsRequests", "Requests: received ${result.size} items")
+                        requests = result
+                        requestsReady = true
+                        requestTimeout?.cancel()
+                        uiState = uiState.copy(isLoading = false, errorMessage = null)
+                        syncBalances(parentId, run)
+                        publish()
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    if (run == generation) {
+                        Log.e("TinyStepsRequests", "Requests failed", e)
+                        requestTimeout?.cancel()
+                        requestsReady = false
+                        uiState = uiState.copy(isLoading = false, errorMessage = "Unable to load reward requests.")
+                    }
+                }
+            }
+            launch {
+                val timeout = launch {
+                    delay(15_000)
+                    if (run == generation && !childrenReady) {
+                        childrenFailed = true
+                        publish()
+                    }
+                }
+                try {
+                    childRepository.getChildren(parentId).collect { result ->
+                        if (run != generation) return@collect
+                        timeout.cancel()
+                        children = result
+                        childrenReady = true
+                        childrenFailed = false
+                        syncBalances(parentId, run)
+                        publish()
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    if (run == generation) {
+                        timeout.cancel()
+                        childrenFailed = true
+                        childrenReady = false
+                        syncBalances(parentId, run)
+                        publish()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun syncBalances(parentId: String, run: Int) {
+        val knownIds = if (childrenReady) children.map { it.childId }.toSet() else emptySet()
+        val ids = requests.filter { it.status == "PENDING" && it.childId in knownIds }
+            .map { it.childId }.toSet()
+        (balanceJobs.keys.toSet() - ids).forEach { id ->
+            balanceJobs.remove(id)?.cancel()
+            balances.remove(id)
+            failedBalances.remove(id)
+        }
+        (ids - balanceJobs.keys).forEach { id ->
+            balanceJobs[id] = viewModelScope.launch {
+                val timeout = launch {
+                    delay(15_000)
+                    if (run == generation && id !in balances) {
+                        failedBalances.add(id)
+                        publish()
+                    }
+                }
+                try {
+                    starRepository.observeBalance(id).collect { balance ->
+                        if (run != generation) return@collect
+                        timeout.cancel()
+                        balances[id] = balance.availableStars.takeIf { balance.parentId == parentId }
+                        if (balances[id] == null) failedBalances.add(id) else failedBalances.remove(id)
+                        publish()
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    if (run == generation) {
+                        timeout.cancel()
+                        balances.remove(id)
+                        failedBalances.add(id)
+                        publish()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun publish() {
+        if (!requestsReady) return
+        val names = children.associateBy { it.childId }
+        val items = requests.sortedByDescending { it.requestedAt?.seconds ?: 0L }.mapNotNull { request ->
+            val status = RewardRequestStatus.values().firstOrNull { it.name == request.status }
+                ?: return@mapNotNull null
+            RewardRequestUi(
+                requestId = request.requestId,
+                childId = request.childId,
+                childName = names[request.childId]?.name ?: "Child unavailable",
+                childAvatar = "👤",
+                rewardId = request.rewardId,
+                rewardName = request.rewardName,
+                rewardImage = request.rewardImage,
+                starsRequired = request.starsRequired,
+                childStars = balances[request.childId],
+                requestedAt = request.requestedAt?.toDate()?.let {
+                    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(it)
+                } ?: "Time unavailable",
+                status = status
+            )
+        }
+        val pending = items.filter { it.status == RewardRequestStatus.PENDING }
         uiState = uiState.copy(
-            pendingRequests = updatedPending,
-            earlierRequests = updatedEarlier,
-            pendingRequestsCount = updatedPending.size
+            pendingRequests = pending,
+            earlierRequests = items.filter { it.status != RewardRequestStatus.PENDING },
+            pendingRequestsCount = pending.size,
+            detailsError = if (items.isNotEmpty() && (childrenFailed || failedBalances.isNotEmpty()))
+                "Some child details or balances are unavailable." else null
         )
     }
 
-    fun rejectRequest(requestId: String) {
-        val target = uiState.pendingRequests.find { it.requestId == requestId } ?: return
-        val updatedPending = uiState.pendingRequests.filter { it.requestId != requestId }
-        val updatedEarlier = listOf(target.copy(status = RewardRequestStatus.REJECTED)) + uiState.earlierRequests
+    fun approveRequest(requestId: String) = respond(requestId, true)
+    fun rejectRequest(requestId: String) = respond(requestId, false)
 
-        uiState = uiState.copy(
-            pendingRequests = updatedPending,
-            earlierRequests = updatedEarlier,
-            pendingRequestsCount = updatedPending.size
-        )
+    private fun respond(requestId: String, approve: Boolean) {
+        if (!requestsReady || requestId in uiState.processingIds) return
+        val request = uiState.pendingRequests.firstOrNull { it.requestId == requestId } ?: return
+        if (approve && (request.childStars == null || request.childStars < request.starsRequired)) return
+        uiState = uiState.copy(processingIds = uiState.processingIds + requestId, actionError = null)
+        viewModelScope.launch {
+            try {
+                requestRepository.respondToRequest(requestId, approve)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                uiState = uiState.copy(actionError = e.message ?: "Unable to respond to request")
+            } finally {
+                uiState = uiState.copy(processingIds = uiState.processingIds - requestId)
+            }
+        }
     }
 
     fun onTabSelected(tab: ParentTab) {
@@ -182,7 +313,8 @@ fun RewardRequestsRoute(
             viewModel.onTabSelected(tab)
             onTabSelected(tab)
         },
-        modifier = modifier
+        modifier = modifier,
+        onRetry = viewModel::loadRequests
     )
 }
 
@@ -193,7 +325,8 @@ fun RewardRequestsScreen(
     onReject: (String) -> Unit,
     onRewardsClick: () -> Unit,
     onTabSelected: (ParentTab) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRetry: () -> Unit = {}
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -210,169 +343,185 @@ fun RewardRequestsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (uiState.isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.align(Alignment.Center),
-                    color = MaterialTheme.colorScheme.primary
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    item {
-                        Spacer(modifier = Modifier.height(16.dp))
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                item {
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                        // Title: Rewards
-                        Text(
-                            text = stringResource(id = R.string.rewards_title),
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontSize = 32.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                    // Title: Rewards
+                    Text(
+                        text = stringResource(id = R.string.rewards_title),
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                        // Sub-header Row: Rewards & Requests Chips (Requests Selected)
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                    // Sub-header Row: Rewards & Requests Chips (Requests Selected)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Unselected "Rewards" Chip
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color.White)
+                                .border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(20.dp))
+                                .clickable(onClick = onRewardsClick)
+                                .padding(horizontal = 18.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            // Unselected "Rewards" Chip
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(Color.White)
-                                    .border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(20.dp))
-                                    .clickable(onClick = onRewardsClick)
-                                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.CardGiftcard,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = stringResource(id = R.string.tab_rewards_chip),
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Medium
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CardGiftcard,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(id = R.string.tab_rewards_chip),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             }
+                        }
 
-                            // Selected "Requests 2" Chip
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(Color(0xFFE8F5EE))
-                                    .border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp))
-                                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = stringResource(id = R.string.tab_requests_chip),
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    if (uiState.pendingRequestsCount > 0) {
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Box(
-                                            modifier = Modifier
-                                                .size(22.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(0xFFF97316)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = uiState.pendingRequestsCount.toString(),
-                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                ),
-                                                color = Color.White
-                                            )
-                                        }
+                        // Selected "Requests 2" Chip
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color(0xFFE8F5EE))
+                                .border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp))
+                                .padding(horizontal = 18.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = stringResource(id = R.string.tab_requests_chip),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                if (!uiState.isLoading && uiState.errorMessage == null && uiState.pendingRequestsCount > 0) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFF97316)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = uiState.pendingRequestsCount.toString(),
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = Color.White
+                                        )
                                     }
                                 }
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(16.dp))
                     }
 
-                    // Pending Requests List
-                    if (uiState.pendingRequests.isEmpty() && uiState.earlierRequests.isEmpty()) {
-                        item {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 48.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = stringResource(id = R.string.empty_requests_title),
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = stringResource(id = R.string.empty_requests_subtitle),
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+
+                if (uiState.actionError != null) {
+                    item { Text(text = uiState.actionError, color = MaterialTheme.colorScheme.error) }
+                }
+                if (uiState.detailsError != null && uiState.errorMessage == null) {
+                    item {
+                        Text(text = uiState.detailsError, color = MaterialTheme.colorScheme.error)
+                        OutlinedButton(onClick = onRetry, enabled = uiState.processingIds.isEmpty()) { Text("Retry") }
+                    }
+                }
+                // Pending Requests List
+                if (uiState.isLoading) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         }
-                    } else {
-                        items(uiState.pendingRequests) { request ->
-                            RewardRequestCard(
-                                request = request,
-                                onApprove = { onApprove(request.requestId) },
-                                onReject = { onReject(request.requestId) }
+                    }
+                } else if (uiState.errorMessage != null) {
+                    item {
+                        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(text = uiState.errorMessage, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                            OutlinedButton(onClick = onRetry, enabled = uiState.processingIds.isEmpty()) { Text("Retry") }
+                        }
+                    }
+                } else if (uiState.pendingRequests.isEmpty() && uiState.earlierRequests.isEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = stringResource(id = R.string.empty_requests_title),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = stringResource(id = R.string.empty_requests_subtitle),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                } else {
+                    items(uiState.pendingRequests) { request ->
+                        RewardRequestCard(
+                            request = request,
+                            onApprove = { onApprove(request.requestId) },
+                            onReject = { onReject(request.requestId) },
+                            isProcessing = request.requestId in uiState.processingIds
+                        )
+                    }
+
+                    // Earlier Section
+                    if (uiState.earlierRequests.isNotEmpty()) {
+                        item {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = stringResource(id = R.string.section_earlier),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
 
-                        // Earlier Section
-                        if (uiState.earlierRequests.isNotEmpty()) {
-                            item {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = stringResource(id = R.string.section_earlier),
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-
-                            items(uiState.earlierRequests) { request ->
-                                RequestHistoryCard(request = request)
-                            }
+                        items(uiState.earlierRequests) { request ->
+                            RequestHistoryCard(request = request)
                         }
                     }
+                }
 
-                    item {
-                        Spacer(modifier = Modifier.height(32.dp))
-                    }
+                item {
+                    Spacer(modifier = Modifier.height(32.dp))
                 }
             }
         }
@@ -384,7 +533,8 @@ fun RewardRequestCard(
     request: RewardRequestUi,
     onApprove: () -> Unit,
     onReject: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isProcessing: Boolean = false
 ) {
     val avatarBgColor = if (request.childAvatar.contains("🐰") || request.childName == "Sara") {
         Color(0xFFFEF3C7) // Light yellow
@@ -458,6 +608,7 @@ fun RewardRequestCard(
             ) {
                 OutlinedButton(
                     onClick = onReject,
+                    enabled = !isProcessing,
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp),
@@ -479,6 +630,7 @@ fun RewardRequestCard(
 
                 Button(
                     onClick = onApprove,
+                    enabled = !isProcessing && request.childStars != null && request.childStars >= request.starsRequired,
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp),
@@ -516,7 +668,7 @@ fun RequestRewardDetails(
     rewardName: String,
     rewardImage: String,
     starsRequired: Int,
-    childStars: Int,
+    childStars: Int?,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -558,7 +710,7 @@ fun RequestRewardDetails(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = stringResource(
+                        text = if (childStars == null) "$starsRequired stars needed · Balance unavailable" else stringResource(
                             id = R.string.request_stars_has_format,
                             starsRequired,
                             childStars

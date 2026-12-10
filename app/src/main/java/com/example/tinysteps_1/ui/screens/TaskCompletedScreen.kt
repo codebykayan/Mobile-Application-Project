@@ -188,7 +188,7 @@ class TaskCompletedViewModel : ViewModel() {
                 val taskTitle = taskObj?.title
                     ?: throw IllegalStateException("Task not found.")
 
-                val starsEarned: Int? = null
+                val starsEarned: Int? = taskObj?.starsOnCompletion
 
                 // 5. Retrieve actual completed steps and total steps via StepProgressRepository and TaskStepRepository
                 var totalSteps = 0

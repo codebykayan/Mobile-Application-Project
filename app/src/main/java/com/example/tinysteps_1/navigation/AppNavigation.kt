@@ -34,6 +34,7 @@ object Routes {
     const val ADD_EDIT_STEP = "add_edit_step?taskId={taskId}&stepId={stepId}"
     const val NOTIFICATIONS = "notifications"
     const val CHILDREN_LIST = "children_list"
+    const val CHILDREN_PROGRESS = "children_progress"
     const val CHILD_REPORT = "child_report/{childId}"
     const val ADD_EDIT_CHILD = "add_edit_child?childId={childId}"
     const val LINK_DEVICE = "link_device?childId={childId}"
@@ -181,16 +182,28 @@ fun AppNavigation(
             val viewModel: MyChildrenViewModel = viewModel()
 
             LaunchedEffect(Unit) {
-                viewModel.onTabSelected(ParentTab.CHILDREN)
+                viewModel.onTabSelected(ParentTab.SETTINGS)
             }
 
             MyChildrenRoute(
                 viewModel = viewModel,
+                managementMode = true,
                 onChildClick = { childId ->
                     navController.navigate("add_edit_child?childId=$childId")
                 },
                 onAddChild = {
                     navController.navigate("add_edit_child?childId=new")
+                },
+                onTabSelected = { tab ->
+                    navController.navigateToParentTab(tab)
+                }
+            )
+        }
+
+        composable(Routes.CHILDREN_PROGRESS) {
+            ChildrenProgressRoute(
+                onChildClick = { childId ->
+                    navController.navigate("child_report/$childId")
                 },
                 onTabSelected = { tab ->
                     navController.navigateToParentTab(tab)
@@ -465,6 +478,7 @@ fun AppNavigation(
                             )
                         }
 
+                        NotificationType.BADGE_EARNED,
                         NotificationType.STARS_EARNED -> {
                             val targetChild = relatedId ?: "1"
 
@@ -497,9 +511,7 @@ fun AppNavigation(
                     navController.navigate(Routes.CHANGE_PASSWORD)
                 },
                 onManageChildren = {
-                    navController.navigateToParentTab(
-                        ParentTab.CHILDREN
-                    )
+                    navController.navigate(Routes.CHILDREN_LIST) { launchSingleTop = true }
                 },
                 onLinkDevice = {
                     navController.navigate(
@@ -540,9 +552,7 @@ fun AppNavigation(
                     navController.popBackStack()
                 },
                 onChildrenClick = {
-                    navController.navigateToParentTab(
-                        ParentTab.CHILDREN
-                    )
+                    navController.navigate(Routes.CHILDREN_LIST) { launchSingleTop = true }
                 }
             )
         }
@@ -921,12 +931,15 @@ fun AppNavigation(
 private fun NavHostController.navigateToParentTab(tab: ParentTab) {
     val targetRoute = when (tab) {
         ParentTab.HOME -> Routes.PARENT_HOME
-        ParentTab.CHILDREN -> Routes.CHILDREN_LIST
+        ParentTab.CHILDREN -> Routes.CHILDREN_PROGRESS
         ParentTab.REWARDS -> Routes.REWARDS_LIST
         ParentTab.SETTINGS -> Routes.SETTINGS_LIST
     }
 
     if (currentDestination?.route == targetRoute) return
+    if (currentDestination?.route == Routes.CHILDREN_LIST && tab == ParentTab.SETTINGS) {
+        if (popBackStack(Routes.SETTINGS_LIST, false)) return
+    }
 
     navigate(targetRoute) {
         popUpTo(Routes.PARENT_HOME) {

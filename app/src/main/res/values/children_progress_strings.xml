@@ -1,0 +1,10 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="children_progress_title">Children Progress</string>
+    <string name="children_progress_subtitle">Select a child to view their progress</string>
+    <string name="children_progress_error">Unable to load children</string>
+    <string name="children_progress_empty">No children available</string>
+    <string name="children_progress_age">%1$d years old</string>
+    <string name="children_progress_open">View progress</string>
+    <string name="tab_children_progress">Progress</string>
+</resources>

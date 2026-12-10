@@ -1,0 +1,10 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="children_progress_title">تقدم الأطفال</string>
+    <string name="children_progress_subtitle">اختر طفلاً لعرض تقدمه</string>
+    <string name="children_progress_error">تعذر تحميل بيانات الأطفال</string>
+    <string name="children_progress_empty">لا يوجد أطفال</string>
+    <string name="children_progress_age">%1$d سنوات</string>
+    <string name="children_progress_open">عرض التقدم</string>
+    <string name="tab_children_progress">التقدم</string>
+</resources>

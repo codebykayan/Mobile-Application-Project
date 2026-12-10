@@ -97,7 +97,8 @@ data class ChildReportUiState(
     val chartData: List<DailyTaskCountUi> = emptyList(),
     val recentTasks: List<RecentTaskUi> = emptyList(),
     val isLoading: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val avatarColor: Long = 0xFFDBEAFEL
 )
 
 class ChildReportViewModel : ViewModel() {
@@ -355,6 +356,7 @@ class ChildReportViewModel : ViewModel() {
                     name = child.name,
                     age = child.age,
                     avatar = "👤",
+                    avatarColor = child.avatarColor,
                     tasksCompleted = tasksCompleted,
                     tasksNotCompleted = recentTasks.count { !it.isCompleted },
                     completionRate = if (recentTasks.isNotEmpty()) {
@@ -425,28 +427,28 @@ fun ChildReportScreen(
                 color = MaterialTheme.colorScheme.primary
             )
         } else if (uiState.errorMessage != null) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = uiState.errorMessage.orEmpty(),
-                color = MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            androidx.compose.material3.TextButton(
-                onClick = onBack
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("Go back")
+                Text(
+                    text = uiState.errorMessage.orEmpty(),
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                androidx.compose.material3.TextButton(
+                    onClick = onBack
+                ) {
+                    Text("Go back")
+                }
             }
-        }
-    } else {
-        LazyColumn(
+        } else {
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 20.dp),
@@ -487,11 +489,7 @@ fun ChildReportScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            val avatarBgColor = if (uiState.avatar.contains("🐰") || uiState.name == "Sara") {
-                                Color(0xFFFEF3C7) // Light yellow
-                            } else {
-                                Color(0xFFDBEAFE) // Light blue
-                            }
+                            val avatarBgColor = Color(uiState.avatarColor)
 
                             Box(
                                 modifier = Modifier

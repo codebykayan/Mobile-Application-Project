@@ -67,7 +67,8 @@ enum class NotificationType {
     STEP_COMPLETED,
     TASK_STARTED,
     STARS_EARNED,
-    TASK_COMPLETED
+    TASK_COMPLETED,
+    BADGE_EARNED
 }
 
 data class NotificationUi(
@@ -435,6 +436,7 @@ fun NotificationRow(
                 MaterialTheme.colorScheme.tertiary, // Purple
                 Color(0xFFEDE9FE)                   // Light purple
             )
+            NotificationType.BADGE_EARNED,
             NotificationType.STARS_EARNED -> Triple(
                 Icons.Default.Star,
                 Color(0xFFEAB308), // Gold
@@ -550,6 +552,9 @@ private fun buildAnnotatedTitle(notification: NotificationUi) = buildAnnotatedSt
             } else {
                 append(titleText)
             }
+        }
+        NotificationType.BADGE_EARNED -> {
+            withStyle(style = SpanStyle(fontWeight = FontWeight.Bold)) { append(titleText) }
         }
         NotificationType.TASK_COMPLETED -> {
             // e.g. "Omar completed Set the Table"

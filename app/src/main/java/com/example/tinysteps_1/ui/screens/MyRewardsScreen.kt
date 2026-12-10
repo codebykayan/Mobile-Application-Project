@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,8 +50,17 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.repository.RewardRequestRepository
+import com.example.tinysteps_1.data.repository.AuthRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import android.util.Log
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
 
 data class ChildRewardRequestUi(
@@ -62,7 +72,7 @@ data class ChildRewardRequestUi(
 )
 
 data class MyRewardsUiState(
-    val childId: String = "1",
+    val childId: String = "",
     val requests: List<ChildRewardRequestUi> = emptyList(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
@@ -70,51 +80,60 @@ data class MyRewardsUiState(
 )
 
 class MyRewardsViewModel : ViewModel() {
-    private val saraRequests = listOf(
-        ChildRewardRequestUi(
-            requestId = "req1",
-            rewardName = "Ice cream trip",
-            rewardImage = "🍦",
-            status = RewardRequestStatus.PENDING,
-            parentMessage = null
-        ),
-        ChildRewardRequestUi(
-            requestId = "req2",
-            rewardName = "Afternoon at the park",
-            rewardImage = "🌳",
-            status = RewardRequestStatus.APPROVED,
-            parentMessage = "Mom: \"Let's go on Friday!\""
-        ),
-        ChildRewardRequestUi(
-            requestId = "req3",
-            rewardName = "Movie night",
-            rewardImage = "🎬",
-            status = RewardRequestStatus.REJECTED,
-            parentMessage = "Mom: \"Maybe next week, finish your homework first.\""
-        )
-    )
+    private val requestRepository = RewardRequestRepository()
+    private val authRepository = AuthRepository()
+    private var observationJob: Job? = null
 
-    private val omarRequests = listOf(
-        ChildRewardRequestUi(
-            requestId = "req4",
-            rewardName = "30 min extra game time",
-            rewardImage = "🎮",
-            status = RewardRequestStatus.PENDING,
-            parentMessage = null
-        )
-    )
-
-    var uiState by mutableStateOf(MyRewardsUiState())
+    var uiState by mutableStateOf(MyRewardsUiState(isLoading = true))
         private set
 
-    fun initialize(childId: String) {
-        val requestsList = if (childId == "2") omarRequests else saraRequests
-
-        uiState = MyRewardsUiState(
-            childId = childId,
-            requests = requestsList,
-            selectedTab = ChildTab.REWARDS
-        )
+    fun initialize(childId: String, force: Boolean = false) {
+        if (!force && uiState.childId == childId && observationJob?.isActive == true) return
+        observationJob?.cancel()
+        uiState = MyRewardsUiState(childId = childId, isLoading = true)
+        observationJob = viewModelScope.launch {
+            val watchdog = launch {
+                delay(15_000L)
+                if (uiState.isLoading) {
+                    uiState = uiState.copy(isLoading = false,
+                        errorMessage = "Unable to load your rewards. Please try again.")
+                }
+            }
+            try {
+                require(childId.isNotBlank()) { "Please connect your child account first" }
+                check(authRepository.currentUserId != null && authRepository.isAnonymous) {
+                    "Please connect your child account first"
+                }
+                requestRepository.observeChildRequests(childId).collect { requests ->
+                    val items = requests.sortedByDescending { it.requestedAt?.toDate()?.time ?: 0L }
+                        .mapNotNull { request ->
+                            val status = RewardRequestStatus.values().firstOrNull { it.name == request.status }
+                            if (status == null) {
+                                Log.w("TinyStepsMyRewards", "Unknown reward request status")
+                                return@mapNotNull null
+                            }
+                            ChildRewardRequestUi(
+                                requestId = request.requestId,
+                                rewardName = request.rewardName,
+                                rewardImage = request.rewardImage,
+                                status = status,
+                                parentMessage = request.parentMessage.takeIf { it.isNotBlank() }
+                            )
+                        }
+                    watchdog.cancel()
+                    uiState = uiState.copy(requests = items, isLoading = false,
+                        errorMessage = if (items.size != requests.size) "Some reward requests could not be displayed." else null)
+                }
+                uiState = uiState.copy(isLoading = false, errorMessage = "Reward updates stopped. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(requests = emptyList(), isLoading = false,
+                    errorMessage = e.message ?: "Unable to load your rewards")
+            } finally {
+                watchdog.cancel()
+            }
+        }
     }
 
     fun onTabSelected(tab: ChildTab) {
@@ -141,7 +160,8 @@ fun MyRewardsRoute(
             viewModel.onTabSelected(tab)
             onTabSelected(tab)
         },
-        modifier = modifier
+        modifier = modifier,
+        onRetry = { viewModel.initialize(childId, force = true) }
     )
 }
 
@@ -150,7 +170,8 @@ fun MyRewardsScreen(
     uiState: MyRewardsUiState,
     onBack: () -> Unit,
     onTabSelected: (ChildTab) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRetry: () -> Unit = {}
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -167,123 +188,136 @@ fun MyRewardsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (uiState.isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.align(Alignment.Center),
-                    color = MaterialTheme.colorScheme.primary
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    item {
-                        Spacer(modifier = Modifier.height(16.dp))
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                item {
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                        // Header Bar: Back Arrow & Title
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
+                    // Header Bar: Back Arrow & Title
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(id = R.string.back_content_description),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = stringResource(id = R.string.my_rewards_title),
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 28.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+
+                // Loading, error and empty states are shown below the header.
+                if (uiState.isLoading) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                } else if (uiState.errorMessage != null) {
+                    item {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            IconButton(onClick = onBack) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = stringResource(id = R.string.back_content_description),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(text = uiState.errorMessage,
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(onClick = onRetry) { Text("Try again") }
+                        }
+                    }
+                }
+                if (!uiState.isLoading && uiState.errorMessage == null && uiState.requests.isEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             Text(
-                                text = stringResource(id = R.string.my_rewards_title),
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontSize = 28.sp,
+                                text = stringResource(id = R.string.empty_my_rewards_title),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold
                                 ),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = stringResource(id = R.string.empty_my_rewards_subtitle),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
                         }
-
-                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+                } else if (!uiState.isLoading && uiState.requests.isNotEmpty()) {
+                    items(uiState.requests) { request ->
+                        MyRewardCard(request = request)
                     }
 
-                    // Empty State
-                    if (uiState.requests.isEmpty()) {
-                        item {
-                            Column(
+                    // Information Banner at bottom of list
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5EE)),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 48.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                    .padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = stringResource(id = R.string.empty_my_rewards_title),
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = Color(0xFFEAB308),
+                                    modifier = Modifier.size(20.dp)
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = stringResource(id = R.string.empty_my_rewards_subtitle),
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    } else {
-                        items(uiState.requests) { request ->
-                            MyRewardCard(request = request)
-                        }
-
-                        // Information Banner at bottom of list
-                        item {
-                            Card(
-                                shape = RoundedCornerShape(20.dp),
-                                colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5EE)),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Star,
-                                        contentDescription = null,
-                                        tint = Color(0xFFEAB308),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    val noteText = buildAnnotatedString {
-                                        append("Your stars come back when a reward is ")
-                                        withStyle(
-                                            style = SpanStyle(
-                                                color = Color(0xFF25844F),
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        ) {
-                                            append("not approved.")
-                                        }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                val noteText = buildAnnotatedString {
+                                    append("Your stars are only used when a reward is ")
+                                    withStyle(
+                                        style = SpanStyle(
+                                            color = Color(0xFF25844F),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    ) {
+                                        append("approved.")
                                     }
-                                    Text(
-                                        text = noteText,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                        color = Color(0xFF5B6474)
-                                    )
                                 }
+                                Text(
+                                    text = noteText,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                    color = Color(0xFF5B6474)
+                                )
                             }
                         }
                     }
+                }
 
-                    item {
-                        Spacer(modifier = Modifier.height(32.dp))
-                    }
+                item {
+                    Spacer(modifier = Modifier.height(32.dp))
                 }
             }
         }

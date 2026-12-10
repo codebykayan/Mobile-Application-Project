@@ -49,6 +49,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import com.example.tinysteps_1.data.model.Reward
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import com.example.tinysteps_1.data.repository.RewardRepository
+import com.example.tinysteps_1.data.repository.RewardRequestRepository
+import com.example.tinysteps_1.data.repository.StarBalanceRepository
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
@@ -69,81 +81,130 @@ data class ChildRewardUi(
 )
 
 data class RewardsStoreUiState(
-    val childId: String = "1",
-    val availableStars: Int = 45,
+    val childId: String = "",
+    val availableStars: Int = 0,
     val rewards: List<ChildRewardUi> = emptyList(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
-    val selectedTab: ChildTab = ChildTab.REWARDS
+    val selectedTab: ChildTab = ChildTab.REWARDS,
+    val submitting: Boolean = false,
+    val loadFailed: Boolean = false,
+    val balanceKnown: Boolean = true,
+    val requestsKnown: Boolean = true,
+    val balanceError: Boolean = false,
+    val requestsError: Boolean = false
 )
 
 class RewardsStoreViewModel : ViewModel() {
-    private val sampleRewards = listOf(
-        ChildRewardUi(
-            rewardId = "r1",
-            name = "Ice cream trip",
-            image = "🍦",
-            starsRequired = 30,
-            requestStatus = ChildRewardStatus.WAITING
-        ),
-        ChildRewardUi(
-            rewardId = "r2",
-            name = "30 min extra game time",
-            image = "🎮",
-            starsRequired = 20,
-            requestStatus = ChildRewardStatus.CAN_ASK
-        ),
-        ChildRewardUi(
-            rewardId = "r3",
-            name = "Afternoon at the park",
-            image = "🌳",
-            starsRequired = 50,
-            requestStatus = ChildRewardStatus.NEED_MORE_STARS
-        ),
-        ChildRewardUi(
-            rewardId = "r4",
-            name = "A new story book",
-            image = "📚",
-            starsRequired = 60,
-            requestStatus = ChildRewardStatus.NEED_MORE_STARS
-        )
-    )
+    private val rewardRepository = RewardRepository()
+    private val requestRepository = RewardRequestRepository()
+    private val balanceRepository = StarBalanceRepository()
+    private var observationJob: Job? = null
+    private var submissionJob: Job? = null
 
-    var uiState by mutableStateOf(
-        RewardsStoreUiState(
-            availableStars = 45,
-            rewards = sampleRewards,
-            selectedTab = ChildTab.REWARDS
-        )
-    )
+    var uiState by mutableStateOf(RewardsStoreUiState(isLoading = true, balanceKnown = false, requestsKnown = false))
         private set
 
-    fun initialize(childId: String) {
-        val stars = if (childId == "2") 30 else 45
-        val updatedRewards = sampleRewards.map { reward ->
-            val status = when {
-                reward.requestStatus == ChildRewardStatus.WAITING -> ChildRewardStatus.WAITING
-                stars >= reward.starsRequired -> ChildRewardStatus.CAN_ASK
-                else -> ChildRewardStatus.NEED_MORE_STARS
-            }
-            reward.copy(requestStatus = status)
-        }
+    private var rawRewards = emptyList<Reward>()
+    private var pendingIds = emptySet<String>()
 
-        uiState = uiState.copy(
-            childId = childId,
-            availableStars = stars,
-            rewards = updatedRewards,
-            selectedTab = ChildTab.REWARDS
-        )
+    fun initialize(childId: String) {
+        if (uiState.childId == childId && observationJob?.isActive == true) return
+        startObserving(childId)
+    }
+
+    fun retry() {
+        if (!uiState.submitting) startObserving(uiState.childId)
+    }
+
+    private fun refreshCards() {
+        uiState = uiState.copy(rewards = rawRewards.map { reward ->
+            ChildRewardUi(reward.rewardId, reward.name, reward.image, reward.starsRequired,
+                when {
+                    uiState.requestsKnown && reward.rewardId in pendingIds -> ChildRewardStatus.WAITING
+                    uiState.balanceKnown && uiState.availableStars >= reward.starsRequired -> ChildRewardStatus.CAN_ASK
+                    else -> ChildRewardStatus.NEED_MORE_STARS
+                })
+        })
+    }
+
+    private fun startObserving(childId: String) {
+        observationJob?.cancel()
+        submissionJob?.cancel()
+        rawRewards = emptyList()
+        pendingIds = emptySet()
+        uiState = RewardsStoreUiState(childId = childId, isLoading = true,
+            balanceKnown = false, requestsKnown = false)
+        if (childId.isBlank()) {
+            uiState = uiState.copy(isLoading = false, loadFailed = true,
+                errorMessage = "Please connect your child account first")
+            return
+        }
+        observationJob = viewModelScope.launch {
+            launch {
+                observe({ rewardRepository.observeChildRewards(childId) }, {
+                    uiState = uiState.copy(isLoading = false, loadFailed = true)
+                }) { rewards ->
+                    rawRewards = rewards
+                    uiState = uiState.copy(isLoading = false, loadFailed = false)
+                    refreshCards()
+                }
+            }
+            launch {
+                observe({ requestRepository.observeChildRequests(childId) }, {
+                    uiState = uiState.copy(requestsKnown = false, requestsError = true)
+                    refreshCards()
+                }) { requests ->
+                    pendingIds = requests.filter { it.status == "PENDING" }.map { it.rewardId }.toSet()
+                    uiState = uiState.copy(requestsKnown = true, requestsError = false)
+                    refreshCards()
+                }
+            }
+            launch {
+                observe({ balanceRepository.observeBalance(childId) }, {
+                    uiState = uiState.copy(balanceKnown = false, balanceError = true)
+                    refreshCards()
+                }) { balance ->
+                    val valid = balance.childId == childId && balance.parentId.isNotBlank()
+                    uiState = uiState.copy(availableStars = balance.availableStars,
+                        balanceKnown = valid, balanceError = !valid)
+                    refreshCards()
+                }
+            }
+        }
+    }
+
+    private suspend fun <T> observe(source: () -> Flow<T>, onError: () -> Unit,
+                                    onData: (T) -> Unit) = coroutineScope {
+        val watchdog = launch { delay(15000L); onError() }
+        try {
+            source().collect { value -> watchdog.cancel(); onData(value) }
+            onError()
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { android.util.Log.e("TinyStepsRewards", "Reward data loading failed", e); onError() }
+        finally { watchdog.cancel() }
     }
 
     fun requestReward(rewardId: String) {
-        val updatedRewards = uiState.rewards.map { reward ->
-            if (reward.rewardId == rewardId && reward.requestStatus == ChildRewardStatus.CAN_ASK) {
-                reward.copy(requestStatus = ChildRewardStatus.WAITING)
-            } else reward
+        if (uiState.submitting || uiState.isLoading || uiState.loadFailed || !uiState.balanceKnown || !uiState.requestsKnown) return
+        val reward = uiState.rewards.find { it.rewardId == rewardId } ?: return
+        if (reward.requestStatus != ChildRewardStatus.CAN_ASK ||
+            uiState.availableStars < reward.starsRequired) return
+        val childId = uiState.childId
+        uiState = uiState.copy(submitting = true, errorMessage = null)
+        submissionJob = viewModelScope.launch {
+            try {
+                requestRepository.requestReward(childId, rewardId)
+                pendingIds = pendingIds + rewardId
+                refreshCards()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(errorMessage = e.message ?: "Unable to request reward")
+            } finally {
+                if (uiState.childId == childId) uiState = uiState.copy(submitting = false)
+            }
         }
-        uiState = uiState.copy(rewards = updatedRewards)
     }
 
     fun onTabSelected(tab: ChildTab) {
@@ -171,7 +232,8 @@ fun RewardsStoreRoute(
             viewModel.onTabSelected(tab)
             onTabSelected(tab)
         },
-        modifier = modifier
+        modifier = modifier,
+        onRetry = viewModel::retry
     )
 }
 
@@ -181,7 +243,8 @@ fun RewardsStoreScreen(
     onRequestReward: (String) -> Unit,
     onMyRewardsClick: (() -> Unit)? = null,
     onTabSelected: (ChildTab) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRetry: () -> Unit = {}
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -198,55 +261,80 @@ fun RewardsStoreScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (uiState.isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.align(Alignment.Center),
-                    color = MaterialTheme.colorScheme.primary
-                )
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                item(span = { GridItemSpan(2) }) {
+                    Column {
+                        Text(
+                            text = stringResource(id = R.string.rewards_title),
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 32.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+                        StarsBalanceBanner(
+                            availableStars = uiState.availableStars,
+                            balanceKnown = uiState.balanceKnown,
+                            onClick = onMyRewardsClick
+                        )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                }
+
+                uiState.errorMessage?.let { message ->
                     item(span = { GridItemSpan(2) }) {
-                        Column {
-                            // Heading: Rewards
-                            Text(
-                                text = stringResource(id = R.string.rewards_title),
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontSize = 32.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            // Large Yellow Stars Balance Banner
-                            StarsBalanceBanner(
-                                availableStars = uiState.availableStars,
-                                onClick = onMyRewardsClick
-                            )
-
-                            Spacer(modifier = Modifier.height(16.dp))
+                        Text(message, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                if (!uiState.balanceKnown || !uiState.requestsKnown || uiState.loadFailed) {
+                    item(span = { GridItemSpan(2) }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.fillMaxWidth()) {
+                            Text(when {
+                                uiState.loadFailed -> "Unable to load rewards."
+                                uiState.balanceError || uiState.requestsError -> "Unable to check stars or requests."
+                                else -> "Checking stars and requests…"
+                            }, textAlign = TextAlign.Center)
+                            if (uiState.loadFailed || uiState.balanceError || uiState.requestsError) {
+                                Button(onClick = onRetry, enabled = !uiState.submitting) { Text("Retry") }
+                            }
                         }
                     }
-
-                    // 2-Column Reward Cards List
-                    items(uiState.rewards) { reward ->
-                        ChildRewardCard(
-                            reward = reward,
-                            availableStars = uiState.availableStars,
-                            onRequest = { onRequestReward(reward.rewardId) }
-                        )
-                    }
-
+                }
+                if (uiState.isLoading) {
                     item(span = { GridItemSpan(2) }) {
-                        Spacer(modifier = Modifier.height(24.dp))
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
                     }
+                } else if (!uiState.loadFailed && uiState.rewards.isEmpty()) {
+                    item(span = { GridItemSpan(2) }) {
+                        Text("No rewards available yet", modifier = Modifier.fillMaxWidth().padding(24.dp),
+                            textAlign = TextAlign.Center)
+                    }
+                }
+                items(if (uiState.loadFailed) emptyList() else uiState.rewards, key = { it.rewardId }) { reward ->
+                    ChildRewardCard(
+                        reward = reward,
+                        availableStars = uiState.availableStars,
+                        onRequest = { onRequestReward(reward.rewardId) },
+                        requestEnabled = !uiState.submitting && uiState.balanceKnown && uiState.requestsKnown,
+                        balanceKnown = uiState.balanceKnown,
+                        requestsKnown = uiState.requestsKnown
+                    )
+                }
+
+                item(span = { GridItemSpan(2) }) {
+                    Spacer(modifier = Modifier.height(24.dp))
                 }
             }
         }
@@ -257,7 +345,8 @@ fun RewardsStoreScreen(
 fun StarsBalanceBanner(
     availableStars: Int,
     onClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    balanceKnown: Boolean = true
 ) {
     val bannerModifier = if (onClick != null) {
         modifier
@@ -296,7 +385,7 @@ fun StarsBalanceBanner(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = availableStars.toString(),
+                    text = if (balanceKnown) availableStars.toString() else "—",
                     style = MaterialTheme.typography.headlineLarge.copy(
                         fontSize = 32.sp,
                         fontWeight = FontWeight.Bold
@@ -327,7 +416,10 @@ fun ChildRewardCard(
     reward: ChildRewardUi,
     availableStars: Int,
     onRequest: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    requestEnabled: Boolean = true,
+    balanceKnown: Boolean = true,
+    requestsKnown: Boolean = true
 ) {
     val neededMore = (reward.starsRequired - availableStars).coerceAtLeast(0)
 
@@ -347,7 +439,6 @@ fun ChildRewardCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Reward Emoji Image Container
             Box(
                 modifier = Modifier
                     .size(56.dp)
@@ -357,8 +448,6 @@ fun ChildRewardCard(
             ) {
                 Text(text = reward.image, fontSize = 30.sp)
             }
-
-            // Reward Name
             Text(
                 text = reward.name,
                 style = MaterialTheme.typography.titleMedium.copy(
@@ -371,8 +460,6 @@ fun ChildRewardCard(
                 maxLines = 2,
                 modifier = Modifier.height(40.dp)
             )
-
-            // Star Price Row
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Default.Star,
@@ -390,17 +477,12 @@ fun ChildRewardCard(
                     color = Color(0xFFD97706)
                 )
             }
-
-            // Progress Bar
-            RewardProgressBar(
+            if (balanceKnown) RewardProgressBar(
                 availableStars = availableStars,
                 starsRequired = reward.starsRequired
             )
-
-            // Action Button
             when {
                 reward.requestStatus == ChildRewardStatus.WAITING -> {
-                    // Yellow Waiting Button
                     Button(
                         onClick = {},
                         enabled = false,
@@ -432,10 +514,16 @@ fun ChildRewardCard(
                         }
                     }
                 }
+                !balanceKnown || !requestsKnown -> {
+                    Button(onClick = {}, enabled = false,
+                        modifier = Modifier.fillMaxWidth().height(44.dp)) {
+                        Text("Unavailable", fontSize = 12.sp)
+                    }
+                }
                 availableStars >= reward.starsRequired -> {
-                    // Green Ask For It Button
                     Button(
                         onClick = onRequest,
+                        enabled = requestEnabled,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(44.dp),
@@ -456,7 +544,6 @@ fun ChildRewardCard(
                     }
                 }
                 else -> {
-                    // Muted Grey Button (e.g. "5 more ★")
                     Button(
                         onClick = {},
                         enabled = false,
@@ -491,7 +578,7 @@ fun RewardProgressBar(
     modifier: Modifier = Modifier
 ) {
     val isEnough = availableStars >= starsRequired
-    val progressRatio = (availableStars.toFloat() / starsRequired).coerceIn(0.0f, 1.0f)
+    val progressRatio = if (starsRequired > 0) (availableStars.toFloat() / starsRequired).coerceIn(0.0f, 1.0f) else 0f
     val barColor = if (isEnough) MaterialTheme.colorScheme.primary else Color(0xFFF59E0B)
     val trackBg = if (isEnough) Color(0xFFE8F5EE) else Color(0xFFE2E8F0)
 

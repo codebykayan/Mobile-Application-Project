@@ -160,6 +160,8 @@ class MyChildrenViewModel : ViewModel() {
 
                             val balance = try {
                                 starBalanceRepository.getBalance(child.childId)
+                            } catch (exception: CancellationException) {
+                                throw exception
                             } catch (exception: Exception) {
                                 // A balance read failure must not prevent the child list from loading.
                                 // The repository error is logged for the team lead to investigate.
@@ -178,7 +180,7 @@ class MyChildrenViewModel : ViewModel() {
                                 avatar = "🧒",
                                 activeTasks = activeTasks,
                                 stars = balance?.availableStars ?: 0,
-                                avatarColor = child.favoriteColor
+                                avatarColor = child.avatarColor
                             )
                         }
 
@@ -189,6 +191,8 @@ class MyChildrenViewModel : ViewModel() {
                         )
                     }
 
+            } catch (exception: CancellationException) {
+                throw exception
             } catch (exception: Exception) {
                 Log.e(
                     "MyChildrenViewModel",
@@ -217,10 +221,11 @@ fun MyChildrenRoute(
     onAddChild: () -> Unit,
     onTabSelected: (ParentTab) -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: MyChildrenViewModel = viewModel()
+    viewModel: MyChildrenViewModel = viewModel(),
+    managementMode: Boolean = false
 ) {
     MyChildrenScreen(
-        uiState = viewModel.uiState,
+        uiState = if (managementMode) viewModel.uiState.copy(selectedTab = ParentTab.SETTINGS) else viewModel.uiState,
         onChildClick = onChildClick,
         onAddChild = onAddChild,
         onTabSelected = { tab ->

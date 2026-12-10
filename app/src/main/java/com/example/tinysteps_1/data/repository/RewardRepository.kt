@@ -1,6 +1,5 @@
 package com.example.tinysteps_1.data.repository
 
-import com.example.tinysteps_1.data.model.Child
 import com.example.tinysteps_1.data.model.Reward
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -10,9 +9,11 @@ import com.google.firebase.firestore.snapshots
 import com.google.firebase.firestore.toObjects
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.tasks.await
 
-/** Parent manages rewards; the child reads rewards assigned to their child profile. */
+
 class RewardRepository {
     private val db = Firebase.firestore
     private val rewards = db.collection("rewards")
@@ -28,8 +29,8 @@ class RewardRepository {
         for (childId in childIds.distinct()) {
             require(childId.isNotBlank())
             val child = db.collection("children").document(childId).get().await()
-                .toObject(Child::class.java) ?: error("Child not found")
-            check(child.parentId == parentId && !child.isArchived) {
+            check(child.exists() && child.getString("parentId") == parentId &&
+                    child.getBoolean("archived") != true && child.getBoolean("isArchived") != true) {
                 "Reward child does not belong to this parent or is archived"
             }
         }
@@ -42,11 +43,16 @@ class RewardRepository {
         }
     }
 
-    /** Requires child ownership to be enforced by Firestore rules after secure device pairing. */
+
     fun observeChildRewards(childId: String): Flow<List<Reward>> {
         require(childId.isNotBlank())
-        return rewards.whereArrayContains("childIds", childId).snapshots().map { snapshot ->
-            snapshot.toObjects<Reward>().filterNot { it.archived }
+        return flow {
+            val child = ChildRepository().getLinkedChild() ?: error("Linked child not found")
+            check(child.childId == childId && child.parentId.isNotBlank()) { "Invalid linked child" }
+            emitAll(rewards.whereEqualTo("parentId", child.parentId)
+                .whereArrayContains("childIds", childId).snapshots().map { snapshot ->
+                    snapshot.toObjects<Reward>().filterNot { it.archived }
+                })
         }
     }
 

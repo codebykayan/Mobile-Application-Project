@@ -51,6 +51,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.model.BadgeAchievements
+import com.example.tinysteps_1.data.model.BadgeAchievements.Badge
 import com.example.tinysteps_1.data.model.TaskStatus
 import com.example.tinysteps_1.data.repository.AuthRepository
 import com.example.tinysteps_1.data.repository.ChildRepository
@@ -206,7 +208,7 @@ class ChildProfileViewModel : ViewModel() {
                     uiState = uiState.copy(
                         completedTasks = completed.size,
                         dayStreak = streak,
-                        badges = createBadges()
+                        badges = createBadges(BadgeAchievements.earned(completed))
                     )
                 }
         }
@@ -215,12 +217,14 @@ class ChildProfileViewModel : ViewModel() {
     private fun calculateCurrentStreak(completionTimes: List<Long>): Int {
         if (completionTimes.isEmpty()) return 0
 
-        val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply {
+            timeZone = BadgeAchievements.timeZone
+        }
         val completedDates = completionTimes
             .map { formatter.format(Date(it)) }
             .toSet()
 
-        val calendar = Calendar.getInstance()
+        val calendar = Calendar.getInstance(BadgeAchievements.timeZone)
         val today = formatter.format(calendar.time)
         val yesterdayCalendar = calendar.clone() as Calendar
         yesterdayCalendar.add(Calendar.DAY_OF_YEAR, -1)
@@ -240,12 +244,12 @@ class ChildProfileViewModel : ViewModel() {
         return streak
     }
 
-    private fun createBadges(): List<ChildBadgeUi> {
+    private fun createBadges(earned: Set<Badge>): List<ChildBadgeUi> {
         return listOf(
-            ChildBadgeUi("first_task", "First task", "🌟", false),
-            ChildBadgeUi("four_day_streak", "4 days", "🔥", false),
-            ChildBadgeUi("early_bird", "Early bird", "🌅", false),
-            ChildBadgeUi("ten_tasks", "10 tasks", "🏆", false)
+            ChildBadgeUi("first_task", "First task", "🌟", Badge.FIRST_TASK in earned),
+            ChildBadgeUi("four_day_streak", "4 days", "🔥", Badge.FOUR_DAYS in earned),
+            ChildBadgeUi("early_bird", "Early bird", "🌅", Badge.EARLY_BIRD in earned),
+            ChildBadgeUi("ten_tasks", "10 tasks", "🏆", Badge.TEN_TASKS in earned)
         )
     }
 

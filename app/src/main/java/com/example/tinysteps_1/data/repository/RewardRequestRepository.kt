@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
-/** Parent approves/rejects. Child requests require a securely paired anonymous session. */
+
 class RewardRequestRepository {
     private val db = Firebase.firestore
     private val requests = db.collection("rewardRequests")
@@ -34,11 +34,7 @@ class RewardRequestRepository {
             .snapshots().map { it.toObjects<RewardRequest>() }
     }
 
-    /**
-     * Calling this before secure pairing rules are installed must fail closed.
-     * Firestore rules must verify that auth.uid is the device linked to childId,
-     * and prevent forging parentId, cost, and reward details.
-     */
+
     suspend fun requestReward(childId: String, rewardId: String): String {
         val user = Firebase.auth.currentUser ?: error("Child device must sign in")
         check(user.isAnonymous) { "Use the paired child session" }
@@ -68,10 +64,7 @@ class RewardRequestRepository {
         return ref.id
     }
 
-    /**
-     * Atomic approval and deduction. Firestore rules still need to enforce
-     * the entire state transition / corresponding balance change.
-     */
+
     suspend fun respondToRequest(requestId: String, approve: Boolean, message: String = "") {
         val user = Firebase.auth.currentUser ?: error("Parent must sign in")
         check(!user.isAnonymous) { "Only a parent may respond" }
@@ -85,7 +78,6 @@ class RewardRequestRepository {
             }
             val childRef = db.collection("children").document(request.childId)
             val balanceRef = balances.document(request.childId)
-            // All transaction reads must precede writes.
             val child = tx.get(childRef).toObject(Child::class.java)
                 ?: error("Child not found")
             val balance = tx.get(balanceRef).toObject(StarBalance::class.java)
@@ -99,7 +91,8 @@ class RewardRequestRepository {
                 }
                 tx.update(balanceRef, mapOf(
                     "availableStars" to balance.availableStars - request.starsRequired,
-                    "spentStars" to balance.spentStars + request.starsRequired
+                    "spentStars" to balance.spentStars + request.starsRequired,
+                    "lastRedeemedRequestId" to requestId
                 ))
             }
             tx.update(requestRef, mapOf(

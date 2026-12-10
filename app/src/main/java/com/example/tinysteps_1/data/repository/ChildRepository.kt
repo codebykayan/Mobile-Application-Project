@@ -96,8 +96,7 @@ class ChildRepository {
                 mapOf(
                     "name" to child.name,
                     "age" to child.age,
-                    "avatarColor" to child.avatarColor,
-                    "favoriteColor" to child.favoriteColor
+                    "avatarColor" to child.avatarColor
                 )
             )
             .await()

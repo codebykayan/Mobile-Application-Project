@@ -1052,12 +1052,12 @@ fun ParentBottomBar(
                 icon = {
                     Icon(
                         imageVector = if (selectedTab == ParentTab.CHILDREN) Icons.Default.People else Icons.Outlined.People,
-                        contentDescription = stringResource(id = R.string.tab_children)
+                        contentDescription = stringResource(id = R.string.tab_children_progress)
                     )
                 },
                 label = {
                     Text(
-                        text = stringResource(id = R.string.tab_children),
+                        text = stringResource(id = R.string.tab_children_progress),
                         fontWeight = if (selectedTab == ParentTab.CHILDREN) FontWeight.Bold else FontWeight.Normal
                     )
                 },
