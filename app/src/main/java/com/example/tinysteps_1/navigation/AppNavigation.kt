@@ -3,9 +3,12 @@
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -25,7 +28,7 @@ object Routes {
     const val CHILD_ENTERCODE = "child_entercode"
     const val CREATE_ACCOUNT = "create_account"
     const val PARENT_HOME = "parent_home"
-    const val TASK_DETAILS = "task_details/{taskId}"
+    const val TASK_DETAILS = "task_details/{taskId}?childId={childId}"
     const val CREATE_TASK = "create_task"
     const val EDIT_TASK = "edit_task/{taskId}"
     const val ADD_EDIT_STEP = "add_edit_step?taskId={taskId}&stepId={stepId}"
@@ -158,8 +161,8 @@ fun AppNavigation(
 
             ParentHomeRoute(
                 viewModel = viewModel,
-                onTaskClick = { taskId ->
-                    navController.navigate("task_details/$taskId")
+                onTaskClick = { taskId, childId ->
+                    navController.navigate("task_details/$taskId?childId=$childId")
                 },
                 onNewTask = {
                     navController.navigate(Routes.CREATE_TASK)
@@ -255,7 +258,7 @@ fun AppNavigation(
             ChildReportRoute(
                 childId = childId,
                 onTaskClick = { taskId ->
-                    navController.navigate("task_details/$taskId")
+                    navController.navigate("task_details/$taskId?childId=$childId")
                 },
                 onBack = {
                     navController.popBackStack()
@@ -303,12 +306,19 @@ fun AppNavigation(
         }
 
         // Task details
-        composable(Routes.TASK_DETAILS) { backStackEntry ->
+        composable(
+            route = Routes.TASK_DETAILS,
+            arguments = listOf(navArgument("childId") {
+                type = NavType.StringType
+                defaultValue = ""
+            })
+        ) { backStackEntry ->
             val taskId =
                 backStackEntry.arguments?.getString("taskId") ?: "t1"
 
             TaskDetailsRoute(
                 taskId = taskId,
+                childId = backStackEntry.arguments?.getString("childId").orEmpty(),
                 onEditTask = { id ->
                     navController.navigate("edit_task/$id")
                 },
@@ -372,11 +382,43 @@ fun AppNavigation(
             val stepId =
                 backStackEntry.arguments?.getString("stepId")
 
+            val taskEntry = remember(backStackEntry) {
+                navController.previousBackStackEntry
+            }
+            if (taskEntry == null || taskEntry.destination.route !in
+                setOf(Routes.CREATE_TASK, Routes.EDIT_TASK)) {
+                LaunchedEffect(backStackEntry) {
+                    navController.popBackStack()
+                }
+                return@composable
+            }
+
+            val taskViewModel: CreateTaskViewModel = viewModel(viewModelStoreOwner = taskEntry)
+            val editingStepId = stepId?.takeIf { it.isNotBlank() }
+            val existingStep = taskViewModel.uiState.steps.firstOrNull { it.id == editingStepId }
+            if (editingStepId != null && existingStep == null) {
+                LaunchedEffect(backStackEntry) {
+                    navController.popBackStack()
+                }
+                return@composable
+            }
+
             AddEditStepRoute(
                 taskId = taskId,
-                stepId = if (stepId.isNullOrBlank()) null else stepId,
-                onSaveSuccess = {
-                    navController.popBackStack()
+                stepId = editingStepId,
+                existingStep = existingStep,
+                stepsCount = taskViewModel.uiState.steps.size,
+                onSaveSuccess = { step ->
+                    if (navController.currentBackStackEntry == backStackEntry) {
+                        taskViewModel.onSaveStep(step)
+                        navController.popBackStack()
+                    }
+                },
+                onDeleteSuccess = { id ->
+                    if (navController.currentBackStackEntry == backStackEntry) {
+                        taskViewModel.onDeleteStep(id)
+                        navController.popBackStack()
+                    }
                 },
                 onBack = {
                     navController.popBackStack()
@@ -876,7 +918,6 @@ fun AppNavigation(
     }
 }
 
-// Navigation between parent tabs
 private fun NavHostController.navigateToParentTab(tab: ParentTab) {
     val targetRoute = when (tab) {
         ParentTab.HOME -> Routes.PARENT_HOME

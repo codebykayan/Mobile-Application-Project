@@ -65,6 +65,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import androidx.lifecycle.viewModelScope
+import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.repository.ChildRepository
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.catch
+import com.example.tinysteps_1.data.model.Task
+import com.example.tinysteps_1.data.model.TaskStep
+import com.example.tinysteps_1.data.repository.TaskRepository
+import com.example.tinysteps_1.data.repository.TaskStepRepository
+import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
+import kotlinx.coroutines.flow.first
 
 data class TaskStepUi(
     val id: String,
@@ -79,6 +90,8 @@ data class TaskStepUi(
 data class CreateTaskUiState(
     val taskId: String? = null,
     val taskName: String = "",
+    val description: String = "",
+    val starsOnCompletion: Int = 10,
     val steps: List<TaskStepUi> = emptyList(),
     val children: List<ChildUi> = emptyList(),
     val selectedChildIds: Set<String> = emptySet(),
@@ -88,48 +101,203 @@ data class CreateTaskUiState(
 )
 
 class CreateTaskViewModel : ViewModel() {
-    private val defaultChildren = listOf(
-        ChildUi("1", "Sara", "🐰"),
-        ChildUi("2", "Omar", "🐻")
-    )
+    private val authRepository = AuthRepository()
+    private val childRepository = ChildRepository()
+    private val taskRepository = TaskRepository()
+    private val taskStepRepository = TaskStepRepository()
+    private val taskAssignmentRepository = TaskAssignmentRepository()
+    private val defaultChildren = emptyList<ChildUi>()
+    private var existingChildIds = emptySet<String>()
+    private var editLoaded = false
 
-    private val sampleEditSteps = listOf(
-        TaskStepUi("s1", "Take a bath", stepNumber = 1, iconEmoji = "🛁"),
-        TaskStepUi("s2", "Put on your pajamas", stepNumber = 2, iconEmoji = "👕"),
-        TaskStepUi("s3", "Brush your teeth", stepNumber = 3, iconEmoji = "🪥"),
-        TaskStepUi("s4", "Read a story in bed", stepNumber = 4, iconEmoji = "📖")
-    )
+
+
 
     var uiState by mutableStateOf(CreateTaskUiState(children = defaultChildren))
         private set
+    private fun loadChildren() {
+        viewModelScope.launch {
+            try {
+                val parentId = authRepository.currentUserId
+                    ?: error("Parent is not signed in")
+
+                childRepository.getChildren(parentId)
+                    .collect { children ->
+                        uiState = uiState.copy(
+                            selectedChildIds = (uiState.selectedChildIds + existingChildIds)
+                                .intersect(children.map { it.childId }.toSet()),
+                            children = children.map { child ->
+                                ChildUi(
+                                    id = child.childId,
+                                    name = child.name,
+                                    avatarEmoji = "👤"
+                                )
+                            }
+                        )
+                    }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    errorMessage = e.message
+                )
+            }
+        }
+    }
+    private var isInitialized = false
 
     fun initialize(taskId: String?) {
-        if (taskId != null && taskId.isNotBlank() && taskId != "new") {
-            uiState = CreateTaskUiState(
+        if (isInitialized) return
+        isInitialized = true
+
+
+        val isEditMode = !taskId.isNullOrBlank() && taskId != "new"
+
+        uiState = CreateTaskUiState(
+            taskId = if (isEditMode) taskId else null,
+            taskName = "",
+            steps = emptyList(),
+            children = emptyList(),
+            selectedChildIds = emptySet(),
+            isEditMode = isEditMode
+        )
+
+        loadChildren()
+        if (isEditMode && !taskId.isNullOrBlank()) {
+            loadTaskForEdit(taskId)
+        }
+    }
+    private fun loadTaskForEdit(taskId: String) {
+        uiState = uiState.copy(isLoading = true, errorMessage = null)
+
+        viewModelScope.launch {
+            try {
+                val task = taskRepository.getTask(taskId)
+                    ?: error("Task not found")
+
+                check(!task.archived) { "Task is archived" }
+
+                val steps = taskStepRepository.getSteps(taskId).first()
+                val assignments = taskAssignmentRepository.getForTask(taskId).first()
+
+                existingChildIds = assignments.map { it.childId }.toSet()
+                editLoaded = true
+                uiState = uiState.copy(
+                    taskName = task.title,
+                    description = task.description.orEmpty(),
+                    starsOnCompletion = task.starsOnCompletion,
+                    steps = steps.map { step ->
+                        TaskStepUi(
+                            id = step.stepId,
+                            instruction = step.instruction,
+                            imageUri = step.imageUri,
+                            stepNumber = step.stepNumber,
+                            hint = step.detail
+                        )
+                    },
+                    selectedChildIds = existingChildIds.intersect(uiState.children.map { it.id }.toSet()),
+                    isLoading = false
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = e.message ?: "Failed to load task"
+                )
+            }
+        }
+    }
+    private suspend fun assignTaskToChildren(taskId: String) {
+        val activeIds = childRepository.getChildren(authRepository.currentUserId
+            ?: error("Parent is not signed in")).first().map { it.childId }.toSet()
+        val assignedIds = taskAssignmentRepository.getForTask(taskId).first().map { it.childId }.toSet()
+        (uiState.selectedChildIds.intersect(activeIds) - assignedIds).forEach { childId ->
+            taskAssignmentRepository.assign(taskId, childId)
+        }
+    }
+    fun archiveTask(onSuccess: () -> Unit) {
+        if (uiState.isLoading) return
+
+        val taskId = uiState.taskId ?: return
+
+        uiState = uiState.copy(
+            isLoading = true,
+            errorMessage = null
+        )
+
+        viewModelScope.launch {
+            try {
+                taskRepository.archiveTask(taskId)
+
+                uiState = uiState.copy(isLoading = false)
+                onSuccess()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = e.message ?: "Failed to archive task"
+                )
+            }
+        }
+    }
+    private fun buildTask(): Task {
+        return Task(
+            taskId = uiState.taskId.orEmpty(),
+            title = uiState.taskName.trim(),
+            description = uiState.description.trim(),
+            starsOnCompletion = uiState.starsOnCompletion
+        )
+    }
+    private fun buildTaskSteps(taskId: String): List<TaskStep> {
+        return uiState.steps.mapIndexed { index, step ->
+            TaskStep(
+                stepId = step.id,
                 taskId = taskId,
-                taskName = "Bedtime Routine",
-                steps = sampleEditSteps,
-                children = defaultChildren,
-                selectedChildIds = setOf("1", "2"),
-                isEditMode = true
-            )
-        } else {
-            uiState = CreateTaskUiState(
-                taskId = null,
-                taskName = "",
-                steps = emptyList(),
-                children = defaultChildren,
-                selectedChildIds = emptySet(),
-                isEditMode = false
+                stepNumber = index + 1,
+                instruction = step.instruction.trim(),
+                detail = step.hint,
+                imageUri = step.imageUri
             )
         }
     }
+    private fun validateTask(): Boolean {
+        val error = when {
+            uiState.taskName.isBlank() ->
+                "Please enter a task name"
 
+            uiState.starsOnCompletion !in 1..100 ->
+                "Stars must be between 1 and 100"
+
+
+
+            uiState.steps.any { it.instruction.isBlank() } ->
+                "Please complete all step instructions"
+
+            !uiState.isEditMode && uiState.selectedChildIds.isEmpty() ->
+                "Please select at least one child"
+
+            else -> null
+        }
+
+        uiState = uiState.copy(errorMessage = error)
+        return error == null
+    }
     fun onTaskNameChange(newName: String) {
         uiState = uiState.copy(taskName = newName, errorMessage = null)
     }
+    fun onDescriptionChange(description: String) {
+        uiState = uiState.copy(description = description)
+    }
 
+    fun onStarsChange(stars: Int) {
+        if (stars in 1..100) {
+            uiState = uiState.copy(starsOnCompletion = stars)
+        }
+    }
     fun onChildSelected(childId: String) {
+        if (uiState.isLoading) return
         val currentSelected = uiState.selectedChildIds.toMutableSet()
         if (childId == "all") {
             if (currentSelected.size == uiState.children.size) {
@@ -144,9 +312,26 @@ class CreateTaskViewModel : ViewModel() {
                 currentSelected.add(childId)
             }
         }
-        uiState = uiState.copy(selectedChildIds = currentSelected)
+        uiState = uiState.copy(selectedChildIds = (currentSelected + existingChildIds)
+            .intersect(uiState.children.map { it.id }.toSet()))
     }
+    fun onSaveStep(step: TaskStepUi) {
+        val updatedSteps = uiState.steps.toMutableList()
+        val index = updatedSteps.indexOfFirst { it.id == step.id }
 
+        if (index >= 0) {
+            updatedSteps[index] = step
+        } else {
+            updatedSteps.add(step)
+        }
+
+        uiState = uiState.copy(
+            steps = updatedSteps.mapIndexed { index, item ->
+                item.copy(stepNumber = index + 1)
+            },
+            errorMessage = null
+        )
+    }
     fun onDeleteStep(stepId: String) {
         val updatedSteps = uiState.steps.filter { it.id != stepId }
             .mapIndexed { index, step -> step.copy(stepNumber = index + 1) }
@@ -160,6 +345,51 @@ class CreateTaskViewModel : ViewModel() {
         list.add(toIndex, item)
         val updatedSteps = list.mapIndexed { index, step -> step.copy(stepNumber = index + 1) }
         uiState = uiState.copy(steps = updatedSteps)
+    }
+    fun saveTask(onSuccess: () -> Unit) {
+        if (uiState.isLoading) return
+        if (uiState.isEditMode && !editLoaded) return
+        if (!validateTask()) return
+
+        uiState = uiState.copy(
+            isLoading = true,
+            errorMessage = null
+        )
+
+        viewModelScope.launch {
+            try {
+                if (uiState.isEditMode) {
+                    val taskId = uiState.taskId
+                        ?: error("Task ID is missing")
+
+                    taskStepRepository.saveSteps(
+                        taskId,
+                        buildTaskSteps(taskId),
+                        editedTask = buildTask()
+                    )
+                    assignTaskToChildren(taskId)
+                } else {
+                    val taskId = taskRepository.add(buildTask())
+
+                    taskStepRepository.saveSteps(
+                        taskId,
+                        buildTaskSteps(taskId)
+                    )
+
+                    assignTaskToChildren(taskId)
+                }
+
+                uiState = uiState.copy(isLoading = false)
+                onSuccess()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = e.message ?: "Failed to save task"
+                )
+            }
+        }
     }
 }
 
@@ -179,13 +409,19 @@ fun CreateTaskRoute(
     CreateTaskScreen(
         uiState = viewModel.uiState,
         onTaskNameChange = viewModel::onTaskNameChange,
+        onDescriptionChange = viewModel::onDescriptionChange,
+        onStarsChange = viewModel::onStarsChange,
         onAddStep = { onAddEditStep(null) },
         onEditStep = { stepId -> onAddEditStep(stepId) },
         onDeleteStep = viewModel::onDeleteStep,
         onMoveStep = viewModel::onMoveStep,
         onChildSelected = viewModel::onChildSelected,
-        onAssignTask = onTaskSaved,
-        onDeleteTask = onTaskSaved,
+        onAssignTask = {
+            viewModel.saveTask(onTaskSaved)
+        },
+        onDeleteTask = {
+            viewModel.archiveTask(onTaskSaved)
+        },
         onBack = onBack,
         modifier = modifier
     )
@@ -195,6 +431,8 @@ fun CreateTaskRoute(
 fun CreateTaskScreen(
     uiState: CreateTaskUiState,
     onTaskNameChange: (String) -> Unit,
+    onDescriptionChange: (String) -> Unit = {},
+    onStarsChange: (Int) -> Unit = {},
     onAddStep: () -> Unit,
     onEditStep: (String) -> Unit,
     onDeleteStep: (String) -> Unit,
@@ -355,7 +593,79 @@ fun CreateTaskScreen(
                         unfocusedContainerColor = Color.White
                     )
                 )
+                Spacer(modifier = Modifier.height(16.dp))
 
+                Text(
+                    text = "Description (optional)",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+
+                OutlinedTextField(
+                    value = uiState.description,
+                    onValueChange = onDescriptionChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = {
+                        Text(
+                            text = "Enter task description",
+                            color = Color(0xFF94A3B8)
+                        )
+                    },
+                    minLines = 2,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = Color(0xFFE2E8F0),
+                        focusedContainerColor = Color.White,
+                        unfocusedContainerColor = Color.White
+                    )
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Text(
+                    text = "Stars on completion",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            onStarsChange(uiState.starsOnCompletion - 1)
+                        },
+                        enabled = uiState.starsOnCompletion > 1 &&
+                                !uiState.isEditMode
+                    ) {
+                        Text("-")
+                    }
+
+                    Text(
+                        text = "⭐ ${uiState.starsOnCompletion}",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    TextButton(
+                        onClick = {
+                            onStarsChange(uiState.starsOnCompletion + 1)
+                        },
+                        enabled = uiState.starsOnCompletion < 100 &&
+                                !uiState.isEditMode
+                    ) {
+                        Text("+")
+                    }
+                }
                 Spacer(modifier = Modifier.height(24.dp))
 
                 // Steps Header Row
@@ -489,14 +799,24 @@ fun CreateTaskScreen(
                 // Assign Button
                 val selectedCount = uiState.selectedChildIds.size
                 val assignButtonText = when {
+                    uiState.isEditMode -> "Save Changes"
                     selectedCount > 1 -> stringResource(id = R.string.btn_assign_to_count, selectedCount)
                     selectedCount == 1 -> stringResource(id = R.string.btn_assign_to_one)
                     else -> stringResource(id = R.string.btn_assign_no_children)
                 }
-
+                uiState.errorMessage?.let { message ->
+                    Text(
+                        text = message,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
                 Button(
                     onClick = onAssignTask,
-                    enabled = !uiState.isLoading,
+                    enabled = !uiState.isLoading &&
+                            uiState.taskName.isNotBlank() &&
+                            (uiState.isEditMode || uiState.selectedChildIds.isNotEmpty()),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp),

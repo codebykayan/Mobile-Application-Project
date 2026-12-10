@@ -1,5 +1,6 @@
 package com.example.tinysteps_1.data.repository
 
+import com.example.tinysteps_1.data.model.Task
 import com.example.tinysteps_1.data.model.TaskStep
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -30,35 +31,55 @@ class TaskStepRepository {
             .map { it.toObjects<TaskStep>() }
     }
 
-    // Keeps stable step IDs so StepProgress references remain valid.
-    suspend fun saveSteps(taskId: String, taskSteps: List<TaskStep>) {
+    suspend fun saveSteps(taskId: String, taskSteps: List<TaskStep>, editedTask: Task? = null) {
         require(taskId.isNotBlank())
-        require(taskSteps.isNotEmpty())
+        require(taskSteps.size <= 100)
         require(taskSteps.all { it.instruction.isNotBlank() })
+        require(taskSteps.map { it.stepId }.distinct().size == taskSteps.size)
         checkOwner(taskId)
 
+        val taskRef = db.collection("tasks").document(taskId)
+        val before = taskRef.get().await()
+        val revision = before.getLong("stepsRevision") ?: 0L
         val existing = steps.whereEqualTo("taskId", taskId).get().await()
-            .documents.sortedBy { it.getLong("stepNumber") ?: Long.MAX_VALUE }
-        val assigned = db.collection("taskAssignments")
-            .whereEqualTo("taskId", taskId).limit(1).get().await().isEmpty.not()
-
-        // Changing step count after assignment can orphan child progress.
-        check(!assigned || existing.size == taskSteps.size) {
-            "Cannot change the number of steps after a task is assigned"
+            .documents.associateBy { it.id }
+        val retained = taskSteps.map { it.stepId }.toSet()
+        val removed = existing.filterKeys { it !in retained }.values
+        val refs = taskSteps.map { input ->
+            existing[input.stepId]?.reference ?: steps.document()
         }
-        val writes = maxOf(existing.size, taskSteps.size)
-        require(writes <= 500) { "Too many steps for one Firestore batch" }
 
-        val batch = db.batch()
-        taskSteps.forEachIndexed { index, input ->
-            val reference = existing.getOrNull(index)?.reference ?: steps.document()
-            batch.set(reference, input.copy(
-                stepId = reference.id,
-                taskId = taskId,
-                stepNumber = index + 1
-            ))
+        require(taskSteps.size + removed.size + 1 <= 500)
+        if (editedTask != null) {
+            require(editedTask.taskId == taskId && editedTask.title.isNotBlank())
+            require(editedTask.starsOnCompletion.toLong() == before.getLong("starsOnCompletion")) {
+                "Stars cannot be changed after a task is assigned"
+            }
         }
-        existing.drop(taskSteps.size).forEach { batch.delete(it.reference) }
-        batch.commit().await()
+
+        db.runTransaction { tx ->
+            val current = tx.get(taskRef)
+            check(current.exists() && current.getBoolean("archived") != true)
+            check(current.getString("parentId") == Firebase.auth.currentUser?.uid)
+            check((current.getLong("stepsRevision") ?: 0L) == revision) {
+                "Task changed. Reopen it and try again."
+            }
+            val updates = mutableMapOf<String, Any>("stepsRevision" to revision + 1)
+            if (editedTask != null) {
+                check(current.getLong("starsOnCompletion") == editedTask.starsOnCompletion.toLong())
+                updates["title"] = editedTask.title
+                updates["description"] = editedTask.description.orEmpty()
+            }
+            tx.update(taskRef, updates)
+            taskSteps.forEachIndexed { index, input ->
+                val ref = refs[index]
+                tx.set(ref, input.copy(
+                    stepId = ref.id,
+                    taskId = taskId,
+                    stepNumber = index + 1
+                ))
+            }
+            removed.forEach { tx.delete(it.reference) }
+        }.await()
     }
 }

@@ -313,7 +313,7 @@ class ChildHomeViewModel : ViewModel() {
                                         statusText = "Step $currentStep of $totalSteps · In progress"
                                     }
                                 } else {
-                                    statusText = "No steps configured"
+                                    statusText = "Ready to complete"
                                     progressRatio = 0f
                                 }
                             } catch (e: Exception) {
@@ -831,7 +831,7 @@ fun CurrentTaskCard(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = stringResource(id = R.string.btn_continue_arrow),
+                        text = if (task.statusText == "Ready to complete") "View Task" else stringResource(id = R.string.btn_continue_arrow),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold

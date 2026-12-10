@@ -53,19 +53,16 @@ class StepProgressRepository {
             pairing.getString("parentId") ?: error("Missing parent ID")
         } else user.uid
 
-        // Firestore transactions cannot execute collection queries. We query the immutable
-        // assignment's step IDs first, and re-read/validate each document in the transaction.
-        // TaskStepRepository prevents changing step count after assignment.
+        val taskRef = db.collection("tasks").document(taskId)
+        val revision = taskRef.get().await().getLong("stepsRevision") ?: 0L
         val stepQuery = db.collection("taskSteps")
             .whereEqualTo("taskId", taskId).get().await()
         val stepIds = stepQuery.documents.map { it.id }
-        check(stepIds.isNotEmpty()) { "Task has no steps" }
         check(stepIds.size <= 100) { "Too many steps to complete atomically" }
         if (targetStepId != null) {
             require(targetStepId in stepIds) { "Step does not belong to this task" }
         }
 
-        val taskRef = db.collection("tasks").document(taskId)
         val childRef = db.collection("children").document(childId)
         val balanceRef = db.collection("starBalances").document(childId)
         val stepRefs = stepIds.map { db.collection("taskSteps").document(it) }
@@ -85,7 +82,10 @@ class StepProgressRepository {
             check(task.exists() && task.getString("parentId") == parentId) { "Not your task" }
             check(child.exists() && child.getString("parentId") == parentId) { "Not your child" }
             check(task.getBoolean("archived") != true) { "Task is archived" }
-            check(child.getBoolean("archived") != true) { "Child is archived" }
+            check((task.getLong("stepsRevision") ?: 0L) == revision) {
+                "Task steps changed. Reopen the task and try again."
+            }
+            check(child.getBoolean("archived") != true && child.getBoolean("isArchived") != true) { "Child is archived" }
             check(steps.all { it.exists() && it.getString("taskId") == taskId }) {
                 "Task steps have changed"
             }

@@ -49,6 +49,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import androidx.lifecycle.viewModelScope
+import com.example.tinysteps_1.data.repository.ChildRepository
+import com.example.tinysteps_1.data.repository.TaskRepository
+import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
+import com.example.tinysteps_1.data.repository.TaskStepRepository
+import com.example.tinysteps_1.data.repository.StepProgressRepository
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Job
+import java.util.Calendar
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 enum class ReportPeriod {
     WEEK,
@@ -75,7 +87,9 @@ data class ChildReportUiState(
     val name: String = "Sara",
     val age: Int = 8,
     val avatar: String = "🐰",
-    val tasksCompleted: Int = 17,
+    val tasksCompleted: Int = 0,
+    val tasksNotCompleted: Int = 0,
+    val completionRate: Int = 0,
     val starsEarned: Int = 45,
     val dayStreak: Int = 4,
     val selectedPeriod: ReportPeriod = ReportPeriod.WEEK,
@@ -87,85 +101,289 @@ data class ChildReportUiState(
 )
 
 class ChildReportViewModel : ViewModel() {
-    private val weekChartDataSara = listOf(
-        DailyTaskCountUi("S", 4, 5),
-        DailyTaskCountUi("M", 5, 5),
-        DailyTaskCountUi("T", 3, 5),
-        DailyTaskCountUi("W", 5, 5),
-        DailyTaskCountUi("T", 4, 5),
-        DailyTaskCountUi("F", 1, 5),
-        DailyTaskCountUi("S", 0, 5)
-    )
 
-    private val monthChartDataSara = listOf(
-        DailyTaskCountUi("W1", 12, 15),
-        DailyTaskCountUi("W2", 15, 15),
-        DailyTaskCountUi("W3", 10, 15),
-        DailyTaskCountUi("W4", 8, 15)
-    )
+    private val childRepository = ChildRepository()
+    private val taskRepository = TaskRepository()
+    private val assignmentRepository = TaskAssignmentRepository()
+    private val stepRepository = TaskStepRepository()
+    private val progressRepository = StepProgressRepository()
 
-    private val sampleRecentTasksSara = listOf(
-        RecentTaskUi(
-            id = "t1",
-            title = "Get Ready for School",
-            subtitle = "5 of 6 steps · today",
-            isCompleted = false,
-            iconEmoji = "🎒"
-        ),
-        RecentTaskUi(
-            id = "t_plants",
-            title = "Water the Plants",
-            subtitle = "Yesterday",
-            isCompleted = true,
-            rewardStars = 10,
-            iconEmoji = "🌱"
+    private var reportJob: Job? = null
+
+    var uiState by mutableStateOf(
+        ChildReportUiState(
+            name = "",
+            age = 0,
+            avatar = "👤",
+            tasksCompleted = 0,
+            starsEarned = 0,
+            dayStreak = 0,
+            periodLabel = "",
+            isLoading = true
         )
     )
-
-    var uiState by mutableStateOf(ChildReportUiState())
         private set
 
     fun initialize(childId: String) {
-        val (name, age, avatar, tasks, stars, streak) = when (childId) {
-            "2" -> Tuple6("Omar", 10, "🐻", 12, 30, 2)
-            else -> Tuple6("Sara", 8, "🐰", 17, 45, 4)
-        }
-
-        uiState = ChildReportUiState(
-            childId = childId,
-            name = name,
-            age = age,
-            avatar = avatar,
-            tasksCompleted = tasks,
-            starsEarned = stars,
-            dayStreak = streak,
-            selectedPeriod = ReportPeriod.WEEK,
-            periodLabel = "1–7 Oct",
-            chartData = weekChartDataSara,
-            recentTasks = sampleRecentTasksSara
-        )
+        loadReport(childId, ReportPeriod.WEEK)
     }
 
     fun onPeriodSelected(period: ReportPeriod) {
-        if (period == ReportPeriod.WEEK) {
-            uiState = uiState.copy(
-                selectedPeriod = ReportPeriod.WEEK,
-                periodLabel = "1–7 Oct",
-                chartData = weekChartDataSara
-            )
-        } else {
-            uiState = uiState.copy(
-                selectedPeriod = ReportPeriod.MONTH,
-                periodLabel = "October 2026",
-                chartData = monthChartDataSara
-            )
+        loadReport(uiState.childId, period)
+    }
+
+    private fun loadReport(
+        childId: String,
+        period: ReportPeriod
+    ) {
+        reportJob?.cancel()
+
+        uiState = uiState.copy(
+            childId = childId,
+            selectedPeriod = period,
+            isLoading = true,
+            errorMessage = null
+        )
+
+        reportJob = viewModelScope.launch {
+            try {
+                val child = childRepository.getChild(childId)
+                    ?: error("Child not found")
+
+                val assignments =
+                    assignmentRepository.getForChild(childId).first()
+
+                val now = Calendar.getInstance()
+
+                val start = (now.clone() as Calendar).apply {
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+
+                    if (period == ReportPeriod.WEEK) {
+                        add(Calendar.DAY_OF_YEAR, -6)
+                    } else {
+                        set(Calendar.DAY_OF_MONTH, 1)
+                    }
+                }
+
+                val startMillis = start.timeInMillis
+                val endMillis = now.timeInMillis
+
+                val recentTasks = mutableListOf<RecentTaskUi>()
+                val completionDates = mutableListOf<Long>()
+
+                var tasksCompleted = 0
+                var starsEarned = 0
+
+                for (assignment in assignments) {
+                    val task = taskRepository.getTask(
+                        assignment.taskId
+                    ) ?: continue
+
+                    if (task.archived) continue
+
+                    val completed =
+                        assignment.status == "COMPLETED"
+
+                    val completedTime =
+                        assignment.completedAt?.toDate()?.time
+
+                    val assignedTime =
+                        assignment.assignedAt?.toDate()?.time
+
+                    if (completed && completedTime != null) {
+                        completionDates.add(completedTime)
+                    }
+
+                    val relevantTime = if (completed) {
+                        completedTime
+                    } else {
+                        assignedTime
+                    }
+
+                    if (relevantTime == null ||
+                        relevantTime !in startMillis..endMillis
+                    ) continue
+
+                    val steps = stepRepository
+                        .getSteps(task.taskId).first()
+
+                    val completedIds = progressRepository
+                        .getProgress(assignment.assignmentId)
+                        .first()
+                        .filter { it.completed }
+                        .map { it.stepId }
+                        .toSet()
+
+                    val completedSteps = steps.count {
+                        it.stepId in completedIds
+                    }
+
+                    if (completed) {
+                        tasksCompleted++
+                        starsEarned += task.starsOnCompletion
+                    }
+
+                    recentTasks.add(
+                        RecentTaskUi(
+                            id = task.taskId,
+                            title = task.title,
+                            subtitle = if (completed) {
+                                "Completed"
+                            } else {
+                                "$completedSteps of ${steps.size} steps"
+                            },
+                            isCompleted = completed,
+                            rewardStars = if (completed) {
+                                task.starsOnCompletion
+                            } else null,
+                            iconEmoji = "📋"
+                        )
+                    )
+                }
+
+                val dateFormat =
+                    SimpleDateFormat("yyyy-MM-dd", Locale.US)
+
+                val completedDays = completionDates.map {
+                    dateFormat.format(java.util.Date(it))
+                }.toSet()
+
+                var streak = 0
+                val streakDay = Calendar.getInstance()
+
+                if (dateFormat.format(streakDay.time)
+                    !in completedDays
+                ) {
+                    streakDay.add(Calendar.DAY_OF_YEAR, -1)
+                }
+
+                while (
+                    dateFormat.format(streakDay.time)
+                    in completedDays
+                ) {
+                    streak++
+                    streakDay.add(Calendar.DAY_OF_YEAR, -1)
+                }
+
+                val rawChart = mutableListOf<DailyTaskCountUi>()
+
+                if (period == ReportPeriod.WEEK) {
+                    val dayFormat =
+                        SimpleDateFormat("EEE", Locale.US)
+
+                    for (i in 0..6) {
+                        val day = (start.clone() as Calendar).apply {
+                            add(Calendar.DAY_OF_YEAR, i)
+                        }
+
+                        val nextDay = (day.clone() as Calendar).apply {
+                            add(Calendar.DAY_OF_YEAR, 1)
+                        }
+
+                        val count = completionDates.count {
+                            it >= day.timeInMillis &&
+                                    it < nextDay.timeInMillis
+                        }
+
+                        rawChart.add(
+                            DailyTaskCountUi(
+                                dayLabel = dayFormat.format(day.time),
+                                count = count
+                            )
+                        )
+                    }
+                } else {
+                    val daysInMonth =
+                        start.getActualMaximum(Calendar.DAY_OF_MONTH)
+
+                    val numberOfWeeks = (daysInMonth + 6) / 7
+
+                    for (i in 0 until numberOfWeeks) {
+                        val weekStart =
+                            (start.clone() as Calendar).apply {
+                                add(Calendar.DAY_OF_YEAR, i * 7)
+                            }
+
+                        val weekEnd =
+                            (start.clone() as Calendar).apply {
+                                add(
+                                    Calendar.DAY_OF_YEAR,
+                                    minOf((i + 1) * 7, daysInMonth)
+                                )
+                            }
+
+                        val count = completionDates.count {
+                            it >= weekStart.timeInMillis &&
+                                    it < weekEnd.timeInMillis &&
+                                    it <= endMillis
+                        }
+
+                        rawChart.add(
+                            DailyTaskCountUi(
+                                dayLabel = "W${i + 1}",
+                                count = count
+                            )
+                        )
+                    }
+                }
+
+                val maxCount = rawChart
+                    .maxOfOrNull { it.count }
+                    ?.coerceAtLeast(1) ?: 1
+
+                val chartData = rawChart.map {
+                    it.copy(maxCount = maxCount)
+                }
+
+                val periodLabel = if (period == ReportPeriod.WEEK) {
+                    val format =
+                        SimpleDateFormat("d MMM", Locale.US)
+
+                    "${format.format(start.time)} – ${format.format(now.time)}"
+                } else {
+                    SimpleDateFormat(
+                        "MMMM yyyy",
+                        Locale.US
+                    ).format(now.time)
+                }
+
+                uiState = uiState.copy(
+                    childId = child.childId,
+                    name = child.name,
+                    age = child.age,
+                    avatar = "👤",
+                    tasksCompleted = tasksCompleted,
+                    tasksNotCompleted = recentTasks.count { !it.isCompleted },
+                    completionRate = if (recentTasks.isNotEmpty()) {
+                        (tasksCompleted * 100) / recentTasks.size
+                    } else {
+                        0
+                    },
+                    starsEarned = starsEarned,
+                    dayStreak = streak,
+                    selectedPeriod = period,
+                    periodLabel = periodLabel,
+                    chartData = chartData,
+                    recentTasks = recentTasks,
+                    isLoading = false,
+                    errorMessage = null
+                )
+
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = e.message
+                        ?: "Unable to load child report"
+                )
+            }
         }
     }
 }
-
-private data class Tuple6<A, B, C, D, E, F>(
-    val a: A, val b: B, val c: C, val d: D, val e: E, val f: F
-)
 
 @Composable
 fun ChildReportRoute(
@@ -206,8 +424,29 @@ fun ChildReportScreen(
                 modifier = Modifier.align(Alignment.Center),
                 color = MaterialTheme.colorScheme.primary
             )
-        } else {
-            LazyColumn(
+        } else if (uiState.errorMessage != null) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = uiState.errorMessage.orEmpty(),
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            androidx.compose.material3.TextButton(
+                onClick = onBack
+            ) {
+                Text("Go back")
+            }
+        }
+    } else {
+        LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 20.dp),
@@ -329,7 +568,26 @@ fun ChildReportScreen(
                     }
 
                     Spacer(modifier = Modifier.height(20.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        ReportSummaryCard(
+                            valueText = uiState.tasksNotCompleted.toString(),
+                            label = "Incomplete Tasks",
+                            color = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.weight(1f)
+                        )
 
+                        ReportSummaryCard(
+                            valueText = "${uiState.completionRate}%",
+                            label = "Completion Rate",
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(20.dp))
                     // Tasks per Day Bar Chart Card
                     TasksPerDayChart(
                         periodLabel = uiState.periodLabel,

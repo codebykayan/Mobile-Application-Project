@@ -36,14 +36,30 @@ class TaskRepository {
         return task
     }
 
-    suspend fun add(task: Task) {
+    suspend fun add(task: Task): String {
         require(task.title.isNotBlank())
-        require(task.starsOnCompletion in 1..100) { "Stars must be between 1 and 100" }
+        require(task.starsOnCompletion in 1..100) {
+            "Stars must be between 1 and 100"
+        }
+
         val uid = parentUid()
-        require(task.parentId.isBlank() || task.parentId == uid) { "Parent ID does not match" }
+
+        require(task.parentId.isBlank() || task.parentId == uid) {
+            "Parent ID does not match"
+        }
+
         val doc = tasks.document()
-        doc.set(task.copy(taskId = doc.id, parentId = uid,
-            createdAt = Timestamp.now(), archived = false)).await()
+
+        doc.set(
+            task.copy(
+                taskId = doc.id,
+                parentId = uid,
+                createdAt = Timestamp.now(),
+                archived = false
+            )
+        ).await()
+
+        return doc.id
     }
 
     suspend fun update(task: Task) {

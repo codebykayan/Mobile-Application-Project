@@ -200,7 +200,7 @@ class MyTasksViewModel : ViewModel() {
                                         progressRatio = 1.0f
                                     }
                                 } else {
-                                    statusText = if (assignment.status == "COMPLETED") "Completed" else "No steps configured"
+                                    statusText = if (assignment.status == "COMPLETED") "Completed" else "Ready to complete"
                                     progressRatio = if (assignment.status == "COMPLETED") 1.0f else 0.0f
                                 }
                             } catch (e: Exception) {
@@ -557,7 +557,7 @@ fun InProgressTaskCard(
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
             ) {
                 Text(
-                    text = stringResource(id = R.string.btn_continue_plain),
+                    text = if (task.statusText == "Ready to complete") "View Task" else stringResource(id = R.string.btn_continue_plain),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold

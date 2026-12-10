@@ -69,7 +69,9 @@ data class StepByStepTaskUiState(
     val isLoading: Boolean = true,
     val isSubmitting: Boolean = false,
     val errorMessage: String? = null,
-    val isCompleted: Boolean = false
+    val isCompleted: Boolean = false,
+    val taskDescription: String = "",
+    val taskStars: Int? = null
 )
 
 class StepByStepTaskViewModel : ViewModel() {
@@ -154,16 +156,13 @@ class StepByStepTaskViewModel : ViewModel() {
 
                 val assignmentId = assignment.assignmentId
 
-                // Retrieve actual task using getAssignedTask()
-                var taskTitle = "Task"
-                try {
-                    val taskObj = taskRepository.getAssignedTask(taskId)
-                    if (taskObj != null) {
-                        taskTitle = taskObj.title
-                    }
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                }
+                val taskObj = if (isAnon) {
+                    taskRepository.getAssignedTask(taskId)
+                } else {
+                    taskRepository.getTask(taskId)
+                } ?: error("Task not found.")
+
+                val taskTitle = taskObj.title
 
                 try {
                     val steps = taskStepRepository.getSteps(taskId).first()
@@ -189,11 +188,13 @@ class StepByStepTaskViewModel : ViewModel() {
                         firstIncompleteIndex
                     }
 
-                    val isDone = assignment.status == "COMPLETED" || firstIncompleteIndex == -1
+                    val isDone = assignment.status == "COMPLETED"
 
                     uiState = uiState.copy(
                         assignmentId = assignmentId,
                         taskTitle = taskTitle,
+                        taskDescription = taskObj.description.orEmpty(),
+                        taskStars = taskObj.starsOnCompletion,
                         steps = stepsUi,
                         currentStepIndex = currentIndex,
                         isLoading = false,
@@ -285,7 +286,38 @@ class StepByStepTaskViewModel : ViewModel() {
             }
         }
     }
+    fun completeTaskWithoutSteps(onFinished: () -> Unit) {
+        if (uiState.isLoading || uiState.isSubmitting || uiState.isCompleted) return
+        if (uiState.steps.isNotEmpty()) return
 
+        val assignmentId = uiState.assignmentId
+        if (assignmentId.isBlank()) return
+
+        uiState = uiState.copy(
+            isSubmitting = true,
+            errorMessage = null
+        )
+
+        viewModelScope.launch {
+            try {
+                stepProgressRepository.completeAssignment(assignmentId)
+
+                uiState = uiState.copy(
+                    isSubmitting = false,
+                    isCompleted = true
+                )
+
+                onFinished()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isSubmitting = false,
+                    errorMessage = e.localizedMessage ?: "Failed to complete task."
+                )
+            }
+        }
+    }
     fun retry(taskId: String, childId: String) {
         initialize(taskId, childId)
     }
@@ -307,11 +339,15 @@ fun StepByStepTaskRoute(
     StepByStepTaskScreen(
         uiState = viewModel.uiState,
         onDone = {
-            viewModel.completeCurrentStep(
-                onFinished = {
+            if (viewModel.uiState.steps.isEmpty()) {
+                viewModel.completeTaskWithoutSteps {
                     onTaskCompleted(taskId, childId)
                 }
-            )
+            } else {
+                viewModel.completeCurrentStep {
+                    onTaskCompleted(taskId, childId)
+                }
+            }
         },
         onRetry = {
             viewModel.retry(taskId, childId)
@@ -366,25 +402,6 @@ fun StepByStepTaskScreen(
                     }
                 }
             }
-        } else if (totalSteps == 0) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = "No steps available for this task.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(20.dp))
-                Button(onClick = onClose) {
-                    Text(text = "Close")
-                }
-            }
         } else {
             Column(
                 modifier = Modifier
@@ -430,48 +447,82 @@ fun StepByStepTaskScreen(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                // Segmented Progress Indicator Bar
-                StepProgressIndicator(
-                    currentStepIndex = uiState.currentStepIndex,
-                    totalSteps = totalSteps
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // "Step X of Y" Badge
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFFE8F5EE))
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = stringResource(
-                            id = R.string.step_progress_badge,
-                            uiState.currentStepIndex + 1,
-                            totalSteps
-                        ),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = MaterialTheme.colorScheme.primary
+                if (totalSteps > 0) {
+                    // Segmented Progress Indicator Bar
+                    StepProgressIndicator(
+                        currentStepIndex = uiState.currentStepIndex,
+                        totalSteps = totalSteps
                     )
-                }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                // Large Step Image Card
-                if (currentStep != null) {
-                    StepImageCard(step = currentStep)
+                    // "Step X of Y" Badge
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFFE8F5EE))
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(
+                                id = R.string.step_progress_badge,
+                                uiState.currentStepIndex + 1,
+                                totalSteps
+                            ),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    // Large Step Image Card
+                    if (currentStep != null) {
+                        StepImageCard(step = currentStep)
+
+                        Spacer(modifier = Modifier.height(28.dp))
+
+                        // Step Instruction Title & Short Hint
+                        StepInstruction(
+                            title = currentStep.instruction,
+                            hint = currentStep.hint
+                        )
+                    }
+
+                } else {
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    Card(
+                        shape = RoundedCornerShape(32.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5EE)),
+                        modifier = Modifier.fillMaxWidth().height(280.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(text = "🎒", fontSize = 110.sp)
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(28.dp))
 
-                    // Step Instruction Title & Short Hint
                     StepInstruction(
-                        title = currentStep.instruction,
-                        hint = currentStep.hint
+                        title = uiState.taskTitle,
+                        hint = uiState.taskDescription
                     )
+
+                    uiState.taskStars?.let { stars ->
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "⭐ $stars",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.weight(1f, fill = false))
@@ -480,7 +531,8 @@ fun StepByStepTaskScreen(
                 // Large Green Done Button
                 Button(
                     onClick = onDone,
-                    enabled = !uiState.isSubmitting && currentStep?.isCompleted == false,
+                    enabled = !uiState.isSubmitting && !uiState.isCompleted &&
+                            (totalSteps == 0 || currentStep?.isCompleted == false),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp),
@@ -507,7 +559,7 @@ fun StepByStepTaskScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = stringResource(id = R.string.btn_done),
+                                text = if (totalSteps == 0) "Complete Task" else stringResource(id = R.string.btn_done),
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold
