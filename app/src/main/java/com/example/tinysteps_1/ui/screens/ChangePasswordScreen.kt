@@ -1,16 +1,9 @@
+
+
 package com.example.tinysteps_1.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,9 +24,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,78 +35,12 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
-
-enum class PasswordField {
-    CURRENT,
-    NEW,
-    CONFIRM
-}
-
-data class ChangePasswordUiState(
-    val currentPassword: String = "",
-    val newPassword: String = "",
-    val confirmPassword: String = "",
-    val isCurrentVisible: Boolean = false,
-    val isNewVisible: Boolean = false,
-    val isConfirmVisible: Boolean = false,
-    val isLoading: Boolean = false,
-    val errorMessage: String? = null,
-    val successMessage: String? = null
-)
-
-class ChangePasswordViewModel : ViewModel() {
-    var uiState by mutableStateOf(ChangePasswordUiState())
-        private set
-
-    fun onCurrentPasswordChange(password: String) {
-        uiState = uiState.copy(currentPassword = password, errorMessage = null)
-    }
-
-    fun onNewPasswordChange(password: String) {
-        uiState = uiState.copy(newPassword = password, errorMessage = null)
-    }
-
-    fun onConfirmPasswordChange(password: String) {
-        uiState = uiState.copy(confirmPassword = password, errorMessage = null)
-    }
-
-    fun onToggleVisibility(field: PasswordField) {
-        uiState = when (field) {
-            PasswordField.CURRENT -> uiState.copy(isCurrentVisible = !uiState.isCurrentVisible)
-            PasswordField.NEW -> uiState.copy(isNewVisible = !uiState.isNewVisible)
-            PasswordField.CONFIRM -> uiState.copy(isConfirmVisible = !uiState.isConfirmVisible)
-        }
-    }
-
-    fun validateAndUpdate(): Boolean {
-        if (uiState.currentPassword.isBlank()) {
-            uiState = uiState.copy(errorMessage = "Please enter your current password")
-            return false
-        }
-        if (uiState.newPassword.length < 8) {
-            uiState = uiState.copy(errorMessage = "New password must be at least 8 characters")
-            return false
-        }
-        if (!uiState.newPassword.any { it.isDigit() }) {
-            uiState = uiState.copy(errorMessage = "New password must contain at least one number")
-            return false
-        }
-        if (uiState.newPassword == uiState.currentPassword) {
-            uiState = uiState.copy(errorMessage = "New password must be different from current password")
-            return false
-        }
-        if (uiState.confirmPassword != uiState.newPassword) {
-            uiState = uiState.copy(errorMessage = "Password confirmation does not match")
-            return false
-        }
-        uiState = uiState.copy(successMessage = "Password updated successfully")
-        return true
-    }
-}
+import com.example.tinysteps_1.ui.viewmodel.ChangePasswordUiState
+import com.example.tinysteps_1.ui.viewmodel.ChangePasswordViewModel
+import com.example.tinysteps_1.ui.viewmodel.PasswordField
 
 @Composable
 fun ChangePasswordRoute(
@@ -132,9 +56,7 @@ fun ChangePasswordRoute(
         onConfirmPasswordChange = viewModel::onConfirmPasswordChange,
         onToggleVisibility = viewModel::onToggleVisibility,
         onUpdatePassword = {
-            if (viewModel.validateAndUpdate()) {
-                onUpdateSuccess()
-            }
+            viewModel.validateAndUpdate()
         },
         onBack = onBack,
         modifier = modifier
@@ -165,7 +87,6 @@ fun ChangePasswordScreen(
         ) {
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Header Bar: Back Arrow & Title
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -173,11 +94,15 @@ fun ChangePasswordScreen(
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(id = R.string.back_content_description),
+                        contentDescription = stringResource(
+                            id = R.string.back_content_description
+                        ),
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
+
                 Spacer(modifier = Modifier.width(12.dp))
+
                 Text(
                     text = stringResource(id = R.string.label_change_password),
                     style = MaterialTheme.typography.headlineMedium.copy(
@@ -190,15 +115,18 @@ fun ChangePasswordScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Subtitle
             Text(
                 text = stringResource(id = R.string.change_password_subtitle),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 15.sp
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 48.dp, bottom = 24.dp)
+                modifier = Modifier.padding(
+                    start = 48.dp,
+                    bottom = 24.dp
+                )
             )
 
-            // Error Banner
             if (uiState.errorMessage != null) {
                 Text(
                     text = uiState.errorMessage,
@@ -208,7 +136,16 @@ fun ChangePasswordScreen(
                 )
             }
 
-            // Current Password Input
+            // Success message
+            if (uiState.successMessage != null) {
+                Text(
+                    text = uiState.successMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF16A34A),
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+            }
+
             Text(
                 text = stringResource(id = R.string.label_current_password),
                 style = MaterialTheme.typography.titleMedium.copy(
@@ -224,12 +161,13 @@ fun ChangePasswordScreen(
                 onValueChange = onCurrentPasswordChange,
                 placeholder = "••••••••",
                 isVisible = uiState.isCurrentVisible,
-                onToggleVisibility = { onToggleVisibility(PasswordField.CURRENT) }
+                onToggleVisibility = {
+                    onToggleVisibility(PasswordField.CURRENT)
+                }
             )
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // New Password Input
             Text(
                 text = stringResource(id = R.string.label_new_password),
                 style = MaterialTheme.typography.titleMedium.copy(
@@ -245,27 +183,34 @@ fun ChangePasswordScreen(
                 onValueChange = onNewPasswordChange,
                 placeholder = "Tiny\$teps2026",
                 isVisible = uiState.isNewVisible,
-                onToggleVisibility = { onToggleVisibility(PasswordField.NEW) }
+                onToggleVisibility = {
+                    onToggleVisibility(PasswordField.NEW)
+                }
             )
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Password Requirements Indicators
             val isAtLeast8Chars = uiState.newPassword.length >= 8
             val hasOneNumber = uiState.newPassword.any { it.isDigit() }
-            val isDifferentFromOld = uiState.newPassword.isNotBlank() && uiState.newPassword != uiState.currentPassword
+            val isDifferentFromOld =
+                uiState.newPassword.isNotBlank() &&
+                        uiState.newPassword != uiState.currentPassword
 
             Column(modifier = Modifier.padding(start = 4.dp)) {
                 PasswordRequirementRow(
                     text = stringResource(id = R.string.req_8_chars),
                     isMet = isAtLeast8Chars
                 )
+
                 Spacer(modifier = Modifier.height(6.dp))
+
                 PasswordRequirementRow(
                     text = stringResource(id = R.string.req_one_number),
                     isMet = hasOneNumber
                 )
+
                 Spacer(modifier = Modifier.height(6.dp))
+
                 PasswordRequirementRow(
                     text = stringResource(id = R.string.req_different_old),
                     isMet = isDifferentFromOld
@@ -274,7 +219,6 @@ fun ChangePasswordScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Confirm Password Input
             Text(
                 text = stringResource(id = R.string.label_confirm_password),
                 style = MaterialTheme.typography.titleMedium.copy(
@@ -290,13 +234,14 @@ fun ChangePasswordScreen(
                 onValueChange = onConfirmPasswordChange,
                 placeholder = "••••••••••••",
                 isVisible = uiState.isConfirmVisible,
-                onToggleVisibility = { onToggleVisibility(PasswordField.CONFIRM) }
+                onToggleVisibility = {
+                    onToggleVisibility(PasswordField.CONFIRM)
+                }
             )
 
             Spacer(modifier = Modifier.weight(1f, fill = false))
             Spacer(modifier = Modifier.height(36.dp))
 
-            // Update Password Button
             Button(
                 onClick = onUpdatePassword,
                 enabled = !uiState.isLoading,
@@ -308,7 +253,9 @@ fun ChangePasswordScreen(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = Color.White
                 ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp)
+                elevation = ButtonDefaults.buttonElevation(
+                    defaultElevation = 4.dp
+                )
             ) {
                 if (uiState.isLoading) {
                     CircularProgressIndicator(
@@ -318,7 +265,9 @@ fun ChangePasswordScreen(
                     )
                 } else {
                     Text(
-                        text = stringResource(id = R.string.btn_update_password),
+                        text = stringResource(
+                            id = R.string.btn_update_password
+                        ),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
@@ -362,8 +311,14 @@ fun PasswordInputField(
         trailingIcon = {
             IconButton(onClick = onToggleVisibility) {
                 Icon(
-                    imageVector = if (isVisible) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
-                    contentDescription = stringResource(id = R.string.toggle_password_visibility),
+                    imageVector = if (isVisible) {
+                        Icons.Outlined.Visibility
+                    } else {
+                        Icons.Outlined.VisibilityOff
+                    },
+                    contentDescription = stringResource(
+                        id = R.string.toggle_password_visibility
+                    ),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -371,8 +326,14 @@ fun PasswordInputField(
         singleLine = true,
         isError = isError,
         shape = RoundedCornerShape(16.dp),
-        visualTransformation = if (isVisible) VisualTransformation.None else PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        visualTransformation = if (isVisible) {
+            VisualTransformation.None
+        } else {
+            PasswordVisualTransformation()
+        },
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Password
+        ),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = MaterialTheme.colorScheme.primary,
             unfocusedBorderColor = Color(0xFFE2E8F0),
@@ -388,8 +349,17 @@ fun PasswordRequirementRow(
     isMet: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val contentColor = if (isMet) MaterialTheme.colorScheme.primary else Color(0xFF94A3B8)
-    val checkTint = if (isMet) MaterialTheme.colorScheme.primary else Color(0xFFCBD5E1)
+    val contentColor = if (isMet) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        Color(0xFF94A3B8)
+    }
+
+    val checkTint = if (isMet) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        Color(0xFFCBD5E1)
+    }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -401,12 +371,18 @@ fun PasswordRequirementRow(
             tint = checkTint,
             modifier = Modifier.size(16.dp)
         )
+
         Spacer(modifier = Modifier.width(8.dp))
+
         Text(
             text = text,
             style = MaterialTheme.typography.bodySmall.copy(
                 fontSize = 14.sp,
-                fontWeight = if (isMet) FontWeight.Bold else FontWeight.Normal
+                fontWeight = if (isMet) {
+                    FontWeight.Bold
+                } else {
+                    FontWeight.Normal
+                }
             ),
             color = contentColor
         )

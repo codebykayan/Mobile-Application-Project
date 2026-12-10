@@ -38,8 +38,14 @@ class ChildRepository {
             .whereEqualTo("parentId", parentId)
             .snapshots()
             .map { snapshot ->
-                snapshot.toObjects<Child>()
-                    .filter { !it.isArchived }
+                snapshot.documents
+                    .filter { document ->
+                        document.getBoolean("archived") != true &&
+                                document.getBoolean("isArchived") != true
+                    }
+                    .mapNotNull { document ->
+                        document.toObject(Child::class.java)
+                    }
             }
     }
 
@@ -127,5 +133,49 @@ class ChildRepository {
         }
         childRef.update("archived", true).await()
     }
+    suspend fun getLinkedChild(): Child? {
+        val user = Firebase.auth.currentUser
+            ?: error("Sign in first")
 
+        check(user.isAnonymous) {
+            "Child account required"
+        }
+
+        val request = PairingRequestRepository()
+            .getRequest(user.uid)
+            ?: error("Pairing request not found")
+
+        check(
+            request.status == "approved" &&
+                    request.deviceUid == user.uid &&
+                    request.childId.isNotBlank()
+        ) {
+            "Device is not linked"
+        }
+
+        return children.document(request.childId)
+            .get()
+            .await()
+            .toObject(Child::class.java)
+    }
+    suspend fun updateBuddy(buddyId: String) {
+        require(buddyId.matches(Regex("b[1-9]"))) {
+            "Invalid buddy"
+        }
+
+        val child = getLinkedChild()
+            ?: error("Child not found")
+
+        children.document(child.childId)
+            .update("buddyId", buddyId)
+            .await()
+    }
+    suspend fun updateLinkedChildColor(color: Long) {
+        val child = getLinkedChild()
+            ?: error("Child not found")
+
+        children.document(child.childId)
+            .update("favoriteColor", color)
+            .await()
+    }
 }

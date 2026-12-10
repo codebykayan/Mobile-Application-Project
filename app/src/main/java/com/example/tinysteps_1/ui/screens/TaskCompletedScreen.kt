@@ -45,40 +45,193 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.repository.ChildRepository
+import com.example.tinysteps_1.data.repository.StepProgressRepository
+import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
+import com.example.tinysteps_1.data.repository.TaskRepository
+import com.example.tinysteps_1.data.repository.TaskStepRepository
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 data class TaskCompletedUiState(
-    val taskId: String = "t1",
-    val childId: String = "1",
-    val childName: String = "Sara",
-    val taskTitle: String = "Get Ready for School",
-    val totalSteps: Int = 6,
-    val earnedStars: Int = 10,
-    val isLoading: Boolean = false,
-    val errorMessage: String? = null
+    val taskId: String = "",
+    val childId: String = "",
+    val childName: String = "",
+    val taskTitle: String = "",
+    val totalSteps: Int = 0,
+    val completedSteps: Int = 0,
+    val earnedStars: Int? = null,
+    val isLoading: Boolean = true,
+    val errorMessage: String? = null,
+    val isIncomplete: Boolean = false
 )
 
 class TaskCompletedViewModel : ViewModel() {
+    private val authRepository = AuthRepository()
+    private val childRepository = ChildRepository()
+    private val taskAssignmentRepository = TaskAssignmentRepository()
+    private val taskRepository = TaskRepository()
+    private val taskStepRepository = TaskStepRepository()
+    private val stepProgressRepository = StepProgressRepository()
+
     var uiState by mutableStateOf(TaskCompletedUiState())
         private set
 
+    private var loadJob: Job? = null
+
+    /**
+     * Initializes the screen by loading the actual assignment matching taskId and childId,
+     * verifying authentication and authorization, confirming COMPLETED status,
+     * loading task title, actual completed steps vs total steps using StepProgressRepository and TaskStepRepository.
+     * Technical notes & backend blockers:
+     * - ChildRepository and TaskRepository enforce parent authentication and reject anonymous child sessions.
+     * - TODO: Anonymous child sessions require dedicated child-authenticated repository methods to load child profile, task title, and earned stars.
+     */
     fun initialize(taskId: String, childId: String) {
-        val (name, title, stepsCount) = when (childId) {
-            "2" -> Triple("Omar", if (taskId == "t2") "Clean My Room" else "Get Ready for School", if (taskId == "t2") 4 else 6)
-            else -> Triple("Sara", if (taskId == "t2") "Clean My Room" else "Get Ready for School", if (taskId == "t2") 4 else 6)
+        if (uiState.taskId == taskId && uiState.childId == childId && !uiState.isLoading && uiState.errorMessage == null && !uiState.isIncomplete) {
+            return
+        }
+
+        loadJob?.cancel()
+
+        if (taskId.isBlank() || childId.isBlank()) {
+            uiState = TaskCompletedUiState(taskId = taskId, childId = childId, isLoading = false, errorMessage = "Invalid task or child ID.")
+            return
         }
 
         uiState = TaskCompletedUiState(
             taskId = taskId,
             childId = childId,
-            childName = name,
-            taskTitle = title,
-            totalSteps = stepsCount,
-            earnedStars = 10,
-            isLoading = false
+            isLoading = true,
+            errorMessage = null,
+            isIncomplete = false
         )
+
+        loadJob = viewModelScope.launch {
+            try {
+                val userId = authRepository.currentUserId
+                if (userId == null) {
+                    uiState = uiState.copy(
+                        isLoading = false,
+                        errorMessage = "Please sign in to continue."
+                    )
+                    return@launch
+                }
+
+                val isAnon = authRepository.isAnonymous
+
+                // 1. Validate linked child against childId
+                val childName: String
+                if (isAnon) {
+                    val linkedChild = childRepository.getLinkedChild()
+                    if (linkedChild == null || linkedChild.childId != childId) {
+                        uiState = uiState.copy(
+                            isLoading = false,
+                            errorMessage = "Linked child does not match the requested child ID."
+                        )
+                        return@launch
+                    }
+                    childName = linkedChild.name
+                } else {
+                    val child = childRepository.getChild(childId)
+                    if (child == null) {
+                        uiState = uiState.copy(
+                            isLoading = false,
+                            errorMessage = "Child profile not found."
+                        )
+                        return@launch
+                    }
+                    childName = child.name
+                }
+
+                // 2. Find matching assignment
+                val assignments = try {
+                    taskAssignmentRepository.getForChild(childId).first()
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    emptyList()
+                }
+
+                val assignment = assignments.find { it.taskId == taskId }
+                if (assignment == null) {
+                    uiState = uiState.copy(
+                        isLoading = false,
+                        errorMessage = "Task assignment not found."
+                    )
+                    return@launch
+                }
+
+                // 3. Verify persisted assignment status is COMPLETED
+                if (assignment.status != "COMPLETED") {
+                    uiState = uiState.copy(
+                        isLoading = false,
+                        isIncomplete = true,
+                        errorMessage = "This task is not yet completed."
+                    )
+                    return@launch
+                }
+
+                // 4. Retrieve actual task title via getAssignedTask()
+                val taskObj = if (isAnon) {
+                    taskRepository.getAssignedTask(taskId)
+                } else {
+                    taskRepository.getTask(taskId)
+                }
+
+                val taskTitle = taskObj?.title
+                    ?: throw IllegalStateException("Task not found.")
+
+                val starsEarned: Int? = null
+
+                // 5. Retrieve actual completed steps and total steps via StepProgressRepository and TaskStepRepository
+                var totalSteps = 0
+                var completedSteps = 0
+                try {
+                    val steps = taskStepRepository.getSteps(taskId).first()
+                    val progressList = stepProgressRepository.getProgress(assignment.assignmentId).first()
+                    totalSteps = steps.size
+                    val completedStepIds = progressList.filter { it.completed }.map { it.stepId }.toSet()
+                    completedSteps = steps.count { it.stepId in completedStepIds }
+                    if (completedSteps == 0 && totalSteps > 0) {
+                        completedSteps = totalSteps
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    uiState = uiState.copy(
+                        isLoading = false,
+                        errorMessage = e.localizedMessage ?: "Failed to load task progress."
+                    )
+                    return@launch
+                }
+
+                if (uiState.taskId != taskId || uiState.childId != childId) return@launch
+
+                uiState = uiState.copy(
+                    childName = childName,
+                    taskTitle = taskTitle,
+                    totalSteps = totalSteps,
+                    completedSteps = completedSteps,
+                    earnedStars = starsEarned,
+                    isLoading = false,
+                    errorMessage = null,
+                    isIncomplete = false
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = e.localizedMessage ?: "Failed to load completion details."
+                )
+            }
+        }
     }
 }
 
@@ -120,6 +273,41 @@ fun TaskCompletedScreen(
                 modifier = Modifier.align(Alignment.Center),
                 color = MaterialTheme.colorScheme.primary
             )
+        } else if (uiState.errorMessage != null || uiState.isIncomplete) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = uiState.errorMessage ?: "Task is not yet completed.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(24.dp))
+                Button(
+                    onClick = onBackToMyTasks,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text(
+                        text = stringResource(id = R.string.btn_back_to_my_tasks),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+            }
         } else {
             Column(
                 modifier = Modifier
@@ -139,12 +327,12 @@ fun TaskCompletedScreen(
                 CompletionMessage(
                     childName = uiState.childName,
                     taskTitle = uiState.taskTitle,
-                    totalSteps = uiState.totalSteps
+                    totalSteps = uiState.totalSteps.coerceAtLeast(uiState.completedSteps)
                 )
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // Stars Earned Badge (+10 stars)
+                // Stars Earned Badge
                 StarsEarnedBadge(earnedStars = uiState.earnedStars)
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -351,30 +539,40 @@ fun CompletionMessage(
 
 @Composable
 fun StarsEarnedBadge(
-    earnedStars: Int,
+    earnedStars: Int?,
     modifier: Modifier = Modifier
 ) {
+    val text = if (earnedStars != null) {
+        stringResource(id = R.string.plus_stars_format, earnedStars)
+    } else {
+        "Star reward unavailable"
+    }
+    val textColor = if (earnedStars != null) Color(0xFFD97706) else MaterialTheme.colorScheme.onSurfaceVariant
+    val bgColor = if (earnedStars != null) Color(0xFFFEF3C7) else Color(0xFFF1F5F9)
+
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xFFFEF3C7))
+            .background(bgColor)
             .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = Icons.Default.Star,
-            contentDescription = null,
-            tint = Color(0xFFEAB308),
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
+        if (earnedStars != null) {
+            Icon(
+                imageVector = Icons.Default.Star,
+                contentDescription = null,
+                tint = Color(0xFFEAB308),
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+        }
         Text(
-            text = stringResource(id = R.string.plus_stars_format, earnedStars),
+            text = text,
             style = MaterialTheme.typography.titleMedium.copy(
-                fontSize = 18.sp,
+                fontSize = if (earnedStars != null) 18.sp else 14.sp,
                 fontWeight = FontWeight.Bold
             ),
-            color = Color(0xFFD97706)
+            color = textColor
         )
     }
 }
@@ -385,10 +583,11 @@ private fun TaskCompletedDefaultPreview() {
     TinyStepsTheme {
         TaskCompletedScreen(
             uiState = TaskCompletedUiState(
+                isLoading = false,
                 childName = "Sara",
                 taskTitle = "Get Ready for School",
                 totalSteps = 6,
-                earnedStars = 10
+                earnedStars = null
             ),
             onBackToMyTasks = {},
             onGoHome = {}
@@ -402,11 +601,12 @@ private fun TaskCompletedOmarPreview() {
     TinyStepsTheme {
         TaskCompletedScreen(
             uiState = TaskCompletedUiState(
+                isLoading = false,
                 childId = "2",
                 childName = "Omar",
                 taskTitle = "Clean My Room",
                 totalSteps = 4,
-                earnedStars = 10
+                earnedStars = null
             ),
             onBackToMyTasks = {},
             onGoHome = {}

@@ -68,4 +68,31 @@ class TaskRepository {
         val existing = getTask(taskId) ?: error("Task not found")
         if (!existing.archived) tasks.document(taskId).update("archived", true).await()
     }
+    suspend fun getAssignedTask(taskId: String): Task? {
+        require(taskId.isNotBlank())
+
+        val child = ChildRepository().getLinkedChild()
+            ?: error("Linked child not found")
+
+        val assignmentId = "${taskId}_${child.childId}"
+
+        val assignment = Firebase.firestore
+            .collection("taskAssignments")
+            .document(assignmentId)
+            .get()
+            .await()
+
+        check(
+            assignment.exists() &&
+                    assignment.getString("childId") == child.childId &&
+                    assignment.getString("taskId") == taskId
+        ) {
+            "This task is not assigned to this child"
+        }
+
+        return tasks.document(taskId)
+            .get()
+            .await()
+            .toObject<Task>()
+    }
 }

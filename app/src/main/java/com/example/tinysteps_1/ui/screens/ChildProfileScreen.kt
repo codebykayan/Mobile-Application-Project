@@ -1,3 +1,4 @@
+
 package com.example.tinysteps_1.ui.screens
 
 import androidx.compose.foundation.BorderStroke
@@ -47,9 +48,24 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.model.TaskStatus
+import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.repository.ChildRepository
+import com.example.tinysteps_1.data.repository.StarBalanceRepository
+import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 data class ChildBadgeUi(
     val id: String,
@@ -59,92 +75,221 @@ data class ChildBadgeUi(
 )
 
 data class ChildProfileUiState(
-    val childId: String = "1",
-    val childName: String = "Sara",
-    val age: Int = 8,
-    val buddyAvatar: String = "🐰",
-    val stars: Int = 45,
-    val completedTasks: Int = 17,
-    val dayStreak: Int = 4,
-    val favoriteColor: Long = 0xFF25844F,
+    val childId: String = "",
+    val childName: String = "",
+    val age: Int = 0,
+    val buddyAvatar: String = "👤",
+    val stars: Int = 0,
+    val completedTasks: Int = 0,
+    val dayStreak: Int = 0,
+    val favoriteColor: Long = 0xFF25844FL,
     val availableColors: List<Long> = listOf(
-        0xFF25844F, // Green
-        0xFF3B82F6, // Blue
-        0xFFF97316, // Orange
-        0xFF0EA5E9, // Light Blue
-        0xFFF59E0B, // Gold
-        0xFFA855F7  // Purple
+        0xFF25844F,
+        0xFF3B82F6,
+        0xFFF97316,
+        0xFF0EA5E9,
+        0xFFF59E0B,
+        0xFFA855F7
     ),
     val badges: List<ChildBadgeUi> = emptyList(),
     val isLoading: Boolean = false,
+    val isSavingColor: Boolean = false,
     val errorMessage: String? = null,
     val selectedTab: ChildTab = ChildTab.ME
 )
 
 class ChildProfileViewModel : ViewModel() {
-    private val saraBadges = listOf(
-        ChildBadgeUi("b1", "First task", "🌟", isUnlocked = true),
-        ChildBadgeUi("b2", "4 days", "🔥", isUnlocked = true),
-        ChildBadgeUi("b3", "Early bird", "🌅", isUnlocked = true),
-        ChildBadgeUi("b4", "10 tasks", "🏆", isUnlocked = false)
+    private val authRepository = AuthRepository()
+    private val childRepository = ChildRepository()
+    private val buddyCatalog = mapOf(
+        "b1" to "🐰",
+        "b2" to "🐻",
+        "b3" to "🐱",
+        "b4" to "🦊",
+        "b5" to "🐼",
+        "b6" to "🐸",
+        "b7" to "🦉",
+        "b8" to "🦁",
+        "b9" to "🦕"
     )
-
-    private val omarBadges = listOf(
-        ChildBadgeUi("b1", "First task", "🌟", isUnlocked = true),
-        ChildBadgeUi("b2", "4 days", "🔥", isUnlocked = false),
-        ChildBadgeUi("b3", "Early bird", "🌅", isUnlocked = true),
-        ChildBadgeUi("b4", "10 tasks", "🏆", isUnlocked = true)
-    )
+    private val starBalanceRepository = StarBalanceRepository()
+    private val taskAssignmentRepository = TaskAssignmentRepository()
 
     var uiState by mutableStateOf(ChildProfileUiState())
         private set
 
-    fun initialize(childId: String) {
-        val name: String
-        val age: Int
-        val avatar: String
-        val stars: Int
-        val tasks: Int
-        val streak: Int
-        val badgeList: List<ChildBadgeUi>
+    private var balanceJob: Job? = null
+    private var assignmentsJob: Job? = null
+    private var loadJob: Job? = null
 
-        if (childId == "2") {
-            name = "Omar"
-            age = 10
-            avatar = "🐻"
-            stars = 30
-            tasks = 10
-            streak = 2
-            badgeList = omarBadges
-        } else {
-            name = "Sara"
-            age = 8
-            avatar = "🐰"
-            stars = 45
-            tasks = 17
-            streak = 4
-            badgeList = saraBadges
+    fun initialize(childId: String) {
+        loadJob?.cancel()
+        balanceJob?.cancel()
+        assignmentsJob?.cancel()
+        if (childId.isBlank()) {
+            uiState = uiState.copy(
+                childId = childId,
+                isLoading = false,
+                errorMessage = "Child ID is missing."
+            )
+            return
         }
 
         uiState = ChildProfileUiState(
             childId = childId,
-            childName = name,
-            age = age,
-            buddyAvatar = avatar,
-            stars = stars,
-            completedTasks = tasks,
-            dayStreak = streak,
-            badges = badgeList,
-            selectedTab = ChildTab.ME
+            isLoading = true,
+            selectedTab = uiState.selectedTab
+        )
+
+        loadJob = viewModelScope.launch {
+            try {
+                val child = (if (authRepository.isAnonymous) {
+                    childRepository.getLinkedChild()
+                } else {
+                    childRepository.getChild(childId)
+                }) ?: error("Child not found.")
+                check(child.childId == childId) { "Child profile does not match requested ID." }
+
+                uiState = uiState.copy(
+                    childName = child.name,
+                    age = child.age,
+                    buddyAvatar = buddyCatalog[child.buddyId] ?: "👤",
+                    favoriteColor = child.favoriteColor,
+                    isLoading = false,
+                    errorMessage = null
+                )
+
+                observeBalance(childId)
+                observeAssignments(childId)
+            } catch (exception: Exception) {
+                if (exception is CancellationException) throw exception
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = exception.message ?: "Unable to load child profile."
+                )
+            }
+        }
+    }
+
+    private fun observeBalance(childId: String) {
+        balanceJob?.cancel()
+        balanceJob = viewModelScope.launch {
+            starBalanceRepository.observeBalance(childId)
+                .catch { exception ->
+                    uiState = uiState.copy(
+                        errorMessage = exception.message ?: "Unable to load star balance."
+                    )
+                }
+                .collect { balance ->
+                    uiState = uiState.copy(stars = balance.availableStars)
+                }
+        }
+    }
+
+    private fun observeAssignments(childId: String) {
+        assignmentsJob?.cancel()
+        assignmentsJob = viewModelScope.launch {
+            taskAssignmentRepository.getForChild(childId)
+                .catch { exception ->
+                    uiState = uiState.copy(
+                        errorMessage = exception.message ?: "Unable to load task progress."
+                    )
+                }
+                .collect { assignments ->
+                    val completed = assignments.filter {
+                        it.status == TaskStatus.COMPLETED.name
+                    }
+                    val streak = calculateCurrentStreak(
+                        completed.mapNotNull { it.completedAt?.toDate()?.time }
+                    )
+
+                    uiState = uiState.copy(
+                        completedTasks = completed.size,
+                        dayStreak = streak,
+                        badges = createBadges()
+                    )
+                }
+        }
+    }
+
+    private fun calculateCurrentStreak(completionTimes: List<Long>): Int {
+        if (completionTimes.isEmpty()) return 0
+
+        val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        val completedDates = completionTimes
+            .map { formatter.format(Date(it)) }
+            .toSet()
+
+        val calendar = Calendar.getInstance()
+        val today = formatter.format(calendar.time)
+        val yesterdayCalendar = calendar.clone() as Calendar
+        yesterdayCalendar.add(Calendar.DAY_OF_YEAR, -1)
+        val yesterday = formatter.format(yesterdayCalendar.time)
+
+        if (today !in completedDates && yesterday !in completedDates) return 0
+
+        if (today !in completedDates) {
+            calendar.add(Calendar.DAY_OF_YEAR, -1)
+        }
+
+        var streak = 0
+        while (formatter.format(calendar.time) in completedDates) {
+            streak++
+            calendar.add(Calendar.DAY_OF_YEAR, -1)
+        }
+        return streak
+    }
+
+    private fun createBadges(): List<ChildBadgeUi> {
+        return listOf(
+            ChildBadgeUi("first_task", "First task", "🌟", false),
+            ChildBadgeUi("four_day_streak", "4 days", "🔥", false),
+            ChildBadgeUi("early_bird", "Early bird", "🌅", false),
+            ChildBadgeUi("ten_tasks", "10 tasks", "🏆", false)
         )
     }
 
     fun onColorSelected(colorHex: Long) {
-        uiState = uiState.copy(favoriteColor = colorHex)
+        val childId = uiState.childId
+        if (childId.isBlank() || uiState.isLoading || uiState.childName.isBlank() || uiState.isSavingColor || uiState.favoriteColor == colorHex) return
+
+        val previousColor = uiState.favoriteColor
+        uiState = uiState.copy(
+            favoriteColor = colorHex,
+            isSavingColor = true,
+            errorMessage = null
+        )
+
+        viewModelScope.launch {
+            try {
+                if (authRepository.isAnonymous) {
+                    val child = childRepository.getLinkedChild() ?: error("Child not found.")
+                    check(child.childId == childId)
+                    childRepository.updateLinkedChildColor(colorHex)
+                } else {
+                    childRepository.updateFavoriteColor(childId, colorHex)
+                }
+                uiState = uiState.copy(isSavingColor = false)
+            } catch (exception: Exception) {
+                if (exception is CancellationException) throw exception
+                uiState = uiState.copy(
+                    favoriteColor = previousColor,
+                    isSavingColor = false,
+                    errorMessage = exception.message ?: "Unable to save favorite color."
+                )
+            }
+        }
     }
 
     fun onTabSelected(tab: ChildTab) {
         uiState = uiState.copy(selectedTab = tab)
+    }
+
+    override fun onCleared() {
+        loadJob?.cancel()
+        balanceJob?.cancel()
+        assignmentsJob?.cancel()
+        super.onCleared()
     }
 }
 
@@ -182,7 +327,7 @@ fun ChildProfileScreen(
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = Color(0xFFF1FAF4), // Soft mint background
+        containerColor = Color(0xFFF1FAF4),
         bottomBar = {
             ChildBottomBar(
                 selectedTab = uiState.selectedTab,
@@ -210,21 +355,31 @@ fun ChildProfileScreen(
                 ) {
                     Spacer(modifier = Modifier.height(20.dp))
 
-                    // Top Profile Header (Avatar, Name, Age)
+                    uiState.errorMessage?.let { message ->
+                        Text(
+                            text = message,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                        )
+                    }
+
                     ChildProfileHeader(
-                        name = uiState.childName,
+                        name = uiState.childName.ifBlank { "Child" },
                         age = uiState.age,
-                        avatarEmoji = uiState.buddyAvatar
+                        avatarEmoji = uiState.buddyAvatar,
+                        favoriteColor = uiState.favoriteColor
                     )
 
                     Spacer(modifier = Modifier.height(24.dp))
 
-                    // Three Stat Summary Cards (Stars, Tasks done, Day streak)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Stat 1: Stars
                         ChildStatCard(
                             valueText = uiState.stars.toString(),
                             label = stringResource(id = R.string.label_stars_stat),
@@ -240,7 +395,6 @@ fun ChildProfileScreen(
                             modifier = Modifier.weight(1f)
                         )
 
-                        // Stat 2: Tasks done
                         ChildStatCard(
                             valueText = uiState.completedTasks.toString(),
                             label = stringResource(id = R.string.label_tasks_done_stat),
@@ -248,30 +402,34 @@ fun ChildProfileScreen(
                             modifier = Modifier.weight(1f)
                         )
 
-                        // Stat 3: Day streak
                         ChildStatCard(
                             valueText = uiState.dayStreak.toString(),
                             label = stringResource(id = R.string.label_day_streak_stat),
                             valueColor = Color(0xFFF97316),
-                            icon = {
-                                Text(text = "🔥", fontSize = 18.sp)
-                            },
+                            icon = { Text(text = "🔥", fontSize = 18.sp) },
                             modifier = Modifier.weight(1f)
                         )
                     }
 
                     Spacer(modifier = Modifier.height(24.dp))
 
-                    // Section 1: My Color Selector
                     ProfileColorSelector(
                         selectedColor = uiState.favoriteColor,
                         colors = uiState.availableColors,
                         onColorSelected = onColorSelected
                     )
 
+                    if (uiState.isSavingColor) {
+                        Text(
+                            text = "Saving color...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(24.dp))
 
-                    // Section 2: My Badges
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.Start
@@ -300,7 +458,6 @@ fun ChildProfileScreen(
                     Spacer(modifier = Modifier.weight(1f, fill = false))
                     Spacer(modifier = Modifier.height(36.dp))
 
-                    // Change My Buddy Action Button
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
@@ -338,19 +495,15 @@ fun ChildProfileHeader(
     name: String,
     age: Int,
     avatarEmoji: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    favoriteColor: Long = 0xFF25844F
 ) {
-    val avatarBgColor = if (avatarEmoji.contains("🐰") || name == "Sara") {
-        Color(0xFFFEF3C7) // Light yellow
-    } else {
-        Color(0xFFDBEAFE) // Light blue
-    }
+    val avatarBgColor = Color(favoriteColor)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.fillMaxWidth()
     ) {
-        // Large Avatar Circle
         Box(
             modifier = Modifier
                 .size(100.dp)
@@ -363,7 +516,6 @@ fun ChildProfileHeader(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Child Name
         Text(
             text = name,
             style = MaterialTheme.typography.headlineMedium.copy(
@@ -375,7 +527,6 @@ fun ChildProfileHeader(
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        // Age Subtitle
         Text(
             text = "$age years old",
             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
@@ -467,7 +618,11 @@ fun ProfileColorSelector(
                         .background(Color(colorHex))
                         .then(
                             if (isSelected) {
-                                Modifier.border(2.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                Modifier.border(
+                                    2.5.dp,
+                                    MaterialTheme.colorScheme.primary,
+                                    CircleShape
+                                )
                             } else {
                                 Modifier
                             }
@@ -494,9 +649,14 @@ fun ChildBadgeCard(
     badge: ChildBadgeUi,
     modifier: Modifier = Modifier
 ) {
-    val bgCircleColor = if (badge.isUnlocked) Color(0xFFFEF3C7) else Color(0xFFF1F5F9)
-    val borderStroke = if (badge.isUnlocked) BorderStroke(2.dp, Color(0xFFFFC94A)) else BorderStroke(1.dp, Color(0xFFE2E8F0))
-    val titleColor = if (badge.isUnlocked) MaterialTheme.colorScheme.onSurface else Color(0xFF94A3B8)
+    val bgCircleColor =
+        if (badge.isUnlocked) Color(0xFFFEF3C7) else Color(0xFFF1F5F9)
+    val borderStroke =
+        if (badge.isUnlocked) BorderStroke(2.dp, Color(0xFFFFC94A))
+        else BorderStroke(1.dp, Color(0xFFE2E8F0))
+    val titleColor =
+        if (badge.isUnlocked) MaterialTheme.colorScheme.onSurface
+        else Color(0xFF94A3B8)
     val iconAlpha = if (badge.isUnlocked) 1.0f else 0.4f
 
     Column(
@@ -548,34 +708,8 @@ private fun ChildProfileDefaultPreview() {
                 badges = listOf(
                     ChildBadgeUi("b1", "First task", "🌟", true),
                     ChildBadgeUi("b2", "4 days", "🔥", true),
-                    ChildBadgeUi("b3", "Early bird", "🌅", true),
-                    ChildBadgeUi("b4", "10 tasks", "🏆", false)
-                )
-            ),
-            onColorSelected = {},
-            onChangeBuddy = {},
-            onTabSelected = {}
-        )
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun ChildProfileLockedBadgesPreview() {
-    TinyStepsTheme {
-        ChildProfileScreen(
-            uiState = ChildProfileUiState(
-                childName = "Sara",
-                age = 8,
-                buddyAvatar = "🐰",
-                stars = 10,
-                completedTasks = 2,
-                dayStreak = 1,
-                badges = listOf(
-                    ChildBadgeUi("b1", "First task", "🌟", true),
-                    ChildBadgeUi("b2", "4 days", "🔥", false),
                     ChildBadgeUi("b3", "Early bird", "🌅", false),
-                    ChildBadgeUi("b4", "10 tasks", "🏆", false)
+                    ChildBadgeUi("b4", "10 tasks", "🏆", true)
                 )
             ),
             onColorSelected = {},
@@ -591,9 +725,8 @@ private fun ChildProfileEmptyProgressPreview() {
     TinyStepsTheme {
         ChildProfileScreen(
             uiState = ChildProfileUiState(
-                childName = "Omar",
-                age = 10,
-                buddyAvatar = "🐻",
+                childName = "Child",
+                age = 8,
                 stars = 0,
                 completedTasks = 0,
                 dayStreak = 0,
@@ -610,3 +743,4 @@ private fun ChildProfileEmptyProgressPreview() {
         )
     }
 }
+

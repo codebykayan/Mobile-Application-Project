@@ -31,8 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +47,17 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.tinysteps_1.data.repository.NotificationRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Calendar
+import java.util.Locale
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
@@ -74,118 +84,110 @@ data class NotificationUi(
 data class NotificationsUiState(
     val todayNotifications: List<NotificationUi> = emptyList(),
     val yesterdayNotifications: List<NotificationUi> = emptyList(),
-    val unreadCount: Int = 3,
+    val unreadCount: Int = 0,
     val isLoading: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val earlierNotifications: List<NotificationUi> = emptyList()
 )
 
 class NotificationsViewModel : ViewModel() {
-    private val initialToday = listOf(
-        NotificationUi(
-            id = "n1",
-            type = NotificationType.REWARD_REQUEST,
-            title = "Omar asked for 30 min extra game time",
-            description = "Tap to approve · 1h",
-            timestamp = "1h",
-            isRead = false,
-            relatedId = "req2",
-            section = "TODAY"
-        ),
-        NotificationUi(
-            id = "n2",
-            type = NotificationType.REWARD_REQUEST,
-            title = "Sara asked for Ice cream trip",
-            description = "Tap to approve · 5m",
-            timestamp = "5m",
-            isRead = false,
-            relatedId = "req1",
-            section = "TODAY"
-        ),
-        NotificationUi(
-            id = "n3",
-            type = NotificationType.STEP_COMPLETED,
-            title = "Sara finished step 5 of Get Ready for School",
-            description = "Progress 83% · 10m",
-            timestamp = "10m",
-            isRead = false,
-            relatedId = "t1",
-            section = "TODAY"
-        ),
-        NotificationUi(
-            id = "n4",
-            type = NotificationType.TASK_STARTED,
-            title = "Omar started Clean My Room",
-            description = "2 of 4 steps · 2h",
-            timestamp = "2h",
-            isRead = true,
-            relatedId = "t2",
-            section = "TODAY"
-        )
-    )
+    private val repository = NotificationRepository()
+    private val _uiState = MutableStateFlow(NotificationsUiState(isLoading = true))
+    val uiState = _uiState.asStateFlow()
 
-    private val initialYesterday = listOf(
-        NotificationUi(
-            id = "n5",
-            type = NotificationType.STARS_EARNED,
-            title = "Sara earned 10 stars for Water the Plants",
-            description = "Total 45 stars · 6:10 PM",
-            timestamp = "6:10 PM",
-            isRead = true,
-            relatedId = "1",
-            section = "YESTERDAY"
-        ),
-        NotificationUi(
-            id = "n6",
-            type = NotificationType.TASK_COMPLETED,
-            title = "Omar completed Set the Table",
-            description = "All 3 steps done · 5:30 PM",
-            timestamp = "5:30 PM",
-            isRead = true,
-            relatedId = "t4",
-            section = "YESTERDAY"
-        )
-    )
-
-    var uiState by mutableStateOf(
-        NotificationsUiState(
-            todayNotifications = initialToday,
-            yesterdayNotifications = initialYesterday,
-            unreadCount = initialToday.count { !it.isRead } + initialYesterday.count { !it.isRead }
-        )
-    )
-        private set
-
-    fun markAllRead() {
-        val updatedToday = uiState.todayNotifications.map { it.copy(isRead = true) }
-        val updatedYesterday = uiState.yesterdayNotifications.map { it.copy(isRead = true) }
-        uiState = uiState.copy(
-            todayNotifications = updatedToday,
-            yesterdayNotifications = updatedYesterday,
-            unreadCount = 0
-        )
+    init {
+        viewModelScope.launch {
+            try {
+                repository.observeMyNotifications().collect { entries ->
+                    val today = Calendar.getInstance().apply {
+                        set(Calendar.HOUR_OF_DAY, 0)
+                        set(Calendar.MINUTE, 0)
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }
+                    val yesterday = (today.clone() as Calendar).apply {
+                        add(Calendar.DAY_OF_YEAR, -1)
+                    }
+                    val items = entries.mapNotNull { entry ->
+                        val type = NotificationType.values().firstOrNull {
+                            it.name == entry.type.trim().uppercase(Locale.ROOT)
+                        }
+                        if (type == null || entry.notificationId.isBlank()) {
+                            android.util.Log.w("TinyStepsNotifications", "Unsupported notification type or missing ID")
+                            return@mapNotNull null
+                        }
+                        val date = entry.createdAt?.toDate()
+                        val section = when {
+                            date == null -> "EARLIER"
+                            date.time >= today.timeInMillis -> "TODAY"
+                            date.time >= yesterday.timeInMillis -> "YESTERDAY"
+                            else -> "EARLIER"
+                        }
+                        val time = date?.let {
+                            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(it)
+                        }.orEmpty()
+                        NotificationUi(
+                            id = entry.notificationId,
+                            type = type,
+                            title = entry.title,
+                            description = listOf(entry.description, time)
+                                .filter { it.isNotBlank() }.joinToString(" · "),
+                            timestamp = time,
+                            isRead = entry.read,
+                            relatedId = entry.relatedId.takeIf { it.isNotBlank() },
+                            section = section
+                        )
+                    }
+                    _uiState.update { it.copy(
+                        todayNotifications = items.filter { n -> n.section == "TODAY" },
+                        yesterdayNotifications = items.filter { n -> n.section == "YESTERDAY" },
+                        earlierNotifications = items.filter { n -> n.section == "EARLIER" },
+                        unreadCount = items.count { n -> !n.isRead },
+                        isLoading = false,
+                        errorMessage = if (items.size != entries.size)
+                            "Some notifications have an unsupported type or missing ID." else null
+                    ) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showError(e)
+            }
+        }
     }
 
-    fun markRead(id: String): NotificationUi? {
-        var foundNotification: NotificationUi? = null
-        val updatedToday = uiState.todayNotifications.map {
-            if (it.id == id) {
-                foundNotification = it
-                it.copy(isRead = true)
-            } else it
-        }
-        val updatedYesterday = uiState.yesterdayNotifications.map {
-            if (it.id == id) {
-                foundNotification = it
-                it.copy(isRead = true)
-            } else it
-        }
+    private fun showError(e: Exception) {
+        _uiState.update { it.copy(isLoading = false,
+            errorMessage = e.localizedMessage ?: "Unable to load or update notifications.") }
+    }
 
-        uiState = uiState.copy(
-            todayNotifications = updatedToday,
-            yesterdayNotifications = updatedYesterday,
-            unreadCount = updatedToday.count { !it.isRead } + updatedYesterday.count { !it.isRead }
-        )
-        return foundNotification
+    fun markAllRead() {
+        viewModelScope.launch {
+            try {
+                repository.markAllRead()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showError(e)
+            }
+        }
+    }
+
+    fun markRead(id: String, onSuccess: (NotificationUi) -> Unit) {
+        val state = _uiState.value
+        val notification = (state.todayNotifications + state.yesterdayNotifications +
+                state.earlierNotifications).firstOrNull { it.id == id } ?: return
+        viewModelScope.launch {
+            try {
+                if (!notification.isRead) repository.markRead(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showError(e)
+                return@launch
+            }
+            onSuccess(notification)
+        }
     }
 }
 
@@ -196,12 +198,15 @@ fun NotificationsRoute(
     modifier: Modifier = Modifier,
     viewModel: NotificationsViewModel = viewModel()
 ) {
+    val uiState by viewModel.uiState.collectAsState()
     NotificationsScreen(
-        uiState = viewModel.uiState,
+        uiState = uiState,
         onNotificationClick = { id ->
-            val notification = viewModel.markRead(id)
-            if (notification != null) {
-                onNotificationClick(notification.id, notification.type, notification.relatedId)
+            viewModel.markRead(id) { notification ->
+                if (notification.type == NotificationType.REWARD_REQUEST ||
+                    !notification.relatedId.isNullOrBlank()) {
+                    onNotificationClick(notification.id, notification.type, notification.relatedId)
+                }
             }
         },
         onMarkAllRead = viewModel::markAllRead,
@@ -279,8 +284,16 @@ fun NotificationsScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                 }
 
+                uiState.errorMessage?.let { message ->
+                    item {
+                        Text(text = message, color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                    }
+                }
+
                 // Empty State
-                if (uiState.todayNotifications.isEmpty() && uiState.yesterdayNotifications.isEmpty()) {
+                if (uiState.todayNotifications.isEmpty() && uiState.yesterdayNotifications.isEmpty() &&
+                    uiState.earlierNotifications.isEmpty() && uiState.errorMessage == null) {
                     item {
                         Column(
                             modifier = Modifier
@@ -343,6 +356,19 @@ fun NotificationsScreen(
                                     color = Color(0xFFF1F5F9),
                                     thickness = 1.dp
                                 )
+                            }
+                        }
+                    }
+                    if (uiState.earlierNotifications.isNotEmpty()) {
+                        item {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            NotificationSectionHeader(title = if (Locale.getDefault().language == "ar") "سابقًا" else "EARLIER")
+                        }
+                        itemsIndexed(uiState.earlierNotifications) { index, notification ->
+                            NotificationRow(notification = notification,
+                                onClick = { onNotificationClick(notification.id) })
+                            if (index < uiState.earlierNotifications.lastIndex) {
+                                HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
                             }
                         }
                     }

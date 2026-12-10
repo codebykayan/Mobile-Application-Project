@@ -47,9 +47,15 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
+import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.repository.ChildRepository
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 data class BuddyUi(
     val id: String,
@@ -60,13 +66,19 @@ data class BuddyUi(
 
 data class ChooseBuddyUiState(
     val buddies: List<BuddyUi> = emptyList(),
-    val selectedBuddyId: String? = "b1",
-    val childId: String = "1",
+    val selectedBuddyId: String? = null,
+    val childId: String = "",
     val isLoading: Boolean = false,
+    val isConfirming: Boolean = false,
     val errorMessage: String? = null
 )
 
 class ChooseBuddyViewModel : ViewModel() {
+    private val authRepository = AuthRepository()
+    private val childRepository = ChildRepository()
+    private var initJob: Job? = null
+    private var confirmJob: Job? = null
+
     private val defaultBuddies = listOf(
         BuddyUi("b1", "Bunny", "🐰", 0xFFFEF3C7),
         BuddyUi("b2", "Bear", "🐻", 0xFFDBEAFE),
@@ -79,26 +91,167 @@ class ChooseBuddyViewModel : ViewModel() {
         BuddyUi("b9", "Dino", "🦕", 0xFFCCFBF1)
     )
 
-    private val childBuddyMap = mutableMapOf<String, String>(
-        "1" to "b1",
-        "2" to "b2"
-    )
-
     var uiState by mutableStateOf(ChooseBuddyUiState(buddies = defaultBuddies))
         private set
 
+    /**
+     * Initializes the screen with the given childId.
+     * Uses ChildRepository.getLinkedChild() for anonymous child sessions or getChild() for parent sessions,
+     * without swallowing exceptions and properly validating linked child vs requested childId.
+     */
     fun initialize(childId: String) {
-        val selectedBuddy = childBuddyMap[childId] ?: "b1"
+        initJob?.cancel()
+        confirmJob?.cancel()
+
+        if (childId.isBlank()) {
+            uiState = ChooseBuddyUiState(
+                buddies = defaultBuddies,
+                selectedBuddyId = null,
+                childId = childId,
+                isLoading = false,
+                errorMessage = "Please provide a valid child ID."
+            )
+            return
+        }
+
         uiState = ChooseBuddyUiState(
             buddies = defaultBuddies,
-            selectedBuddyId = selectedBuddy,
-            childId = childId
+            selectedBuddyId = null,
+            childId = childId,
+            isLoading = true,
+            errorMessage = null
         )
+
+        initJob = viewModelScope.launch {
+            try {
+                val userId = authRepository.currentUserId
+                if (userId == null) {
+                    uiState = uiState.copy(
+                        isLoading = false,
+                        errorMessage = "Please sign in to continue."
+                    )
+                    return@launch
+                }
+
+                val isAnon = authRepository.isAnonymous
+                var savedBuddyId: String? = null
+
+                if (isAnon) {
+                    val linkedChild = childRepository.getLinkedChild()
+                    if (linkedChild == null) {
+                        uiState = uiState.copy(
+                            isLoading = false,
+                            errorMessage = "Linked child profile not found."
+                        )
+                        return@launch
+                    }
+                    if (linkedChild.childId != childId) {
+                        uiState = uiState.copy(
+                            isLoading = false,
+                            errorMessage = "Linked child ID does not match requested child ID."
+                        )
+                        return@launch
+                    }
+                    if (linkedChild.buddyId.isNotBlank()) {
+                        savedBuddyId = linkedChild.buddyId
+                    }
+                } else {
+                    val child = childRepository.getChild(childId)
+                    if (child == null) {
+                        uiState = uiState.copy(
+                            isLoading = false,
+                            errorMessage = "Child profile not found."
+                        )
+                        return@launch
+                    }
+                    if (child.buddyId.isNotBlank()) {
+                        savedBuddyId = child.buddyId
+                    }
+                }
+
+                uiState = uiState.copy(
+                    selectedBuddyId = savedBuddyId,
+                    isLoading = false,
+                    errorMessage = null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = e.localizedMessage ?: "Failed to load buddy settings."
+                )
+            }
+        }
     }
 
     fun onBuddySelected(buddyId: String) {
-        childBuddyMap[uiState.childId] = buddyId
-        uiState = uiState.copy(selectedBuddyId = buddyId)
+        if (uiState.isLoading || uiState.isConfirming || uiState.errorMessage != null) return
+        if (defaultBuddies.any { it.id == buddyId }) {
+            uiState = uiState.copy(
+                selectedBuddyId = buddyId,
+                errorMessage = null
+            )
+        } else {
+            uiState = uiState.copy(errorMessage = "Please choose a valid buddy.")
+        }
+    }
+
+    /**
+     * Confirms the selected buddy.
+     * Uses updateBuddy() for anonymous child sessions, re-reads saved buddyId to verify persistence,
+     * and navigates only after successful verification. Prevents navigation without persistence.
+     */
+    fun confirmBuddy(onSuccess: (String) -> Unit) {
+        if (uiState.isLoading || uiState.isConfirming) return
+
+        val childId = uiState.childId
+        val buddyId = uiState.selectedBuddyId ?: return
+
+        if (childId.isBlank() || defaultBuddies.none { it.id == buddyId }) return
+
+        uiState = uiState.copy(
+            isConfirming = true,
+            errorMessage = null
+        )
+
+        confirmJob?.cancel()
+
+        confirmJob = viewModelScope.launch {
+            try {
+                check(authRepository.isAnonymous) {
+                    "A linked child session is required."
+                }
+
+                val child = childRepository.getLinkedChild()
+                    ?: error("Child not found")
+
+                check(child.childId == childId)
+
+                childRepository.updateBuddy(buddyId)
+
+                val verifiedChild = childRepository.getLinkedChild()
+
+                check(
+                    verifiedChild != null &&
+                            verifiedChild.childId == childId &&
+                            verifiedChild.buddyId == buddyId
+                ) {
+                    "Buddy persistence verification failed."
+                }
+
+                uiState = uiState.copy(isConfirming = false)
+                onSuccess(childId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isConfirming = false,
+                    errorMessage = e.localizedMessage
+                        ?: "Failed to save buddy."
+                )
+            }
+        }
     }
 }
 
@@ -117,7 +270,9 @@ fun ChooseBuddyRoute(
     ChooseBuddyScreen(
         uiState = viewModel.uiState,
         onBuddySelected = viewModel::onBuddySelected,
-        onContinue = { onContinue(viewModel.uiState.childId) },
+        onContinue = {
+            viewModel.confirmBuddy(onContinue)
+        },
         onBack = onBack,
         modifier = modifier
     )
@@ -190,7 +345,17 @@ fun ChooseBuddyScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Error Message (if any)
+            // Loading Indicator (if loading child validation)
+            if (uiState.isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .padding(bottom = 12.dp),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            // Error / Blocker Message (User-Friendly)
             if (uiState.errorMessage != null) {
                 Text(
                     text = uiState.errorMessage,
@@ -221,7 +386,7 @@ fun ChooseBuddyScreen(
             }
 
             // Bottom Green Button ("That's me! ✓")
-            val isEnabled = uiState.selectedBuddyId != null && !uiState.isLoading
+            val isEnabled = uiState.selectedBuddyId != null && !uiState.isLoading && !uiState.isConfirming
             Button(
                 onClick = onContinue,
                 enabled = isEnabled,
@@ -237,7 +402,7 @@ fun ChooseBuddyScreen(
                 ),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
             ) {
-                if (uiState.isLoading) {
+                if (uiState.isConfirming) {
                     CircularProgressIndicator(
                         color = Color.White,
                         modifier = Modifier.size(24.dp),
@@ -264,18 +429,18 @@ fun SelectedBuddyAvatar(
     buddy: BuddyUi?,
     modifier: Modifier = Modifier
 ) {
-    val bgHex = buddy?.backgroundColorHex ?: 0xFFFEF3C7
-    val emoji = buddy?.avatarEmoji ?: "🐰"
+    val bgHex = buddy?.backgroundColorHex ?: 0xFFF1F5F9
+    val emoji = buddy?.avatarEmoji ?: "👤" // Neutral placeholder when no buddy is selected
 
     Box(
         modifier = modifier
             .size(120.dp)
             .clip(CircleShape)
             .background(Color(bgHex))
-            .border(3.5.dp, Color(0xFFFFC94A), CircleShape),
+            .border(3.5.dp, Color(0xFFCBD5E1), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        Text(text = emoji, fontSize = 60.sp)
+        Text(text = emoji, fontSize = 50.sp)
     }
 }
 
