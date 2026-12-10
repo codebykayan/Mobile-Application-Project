@@ -3,6 +3,15 @@
 package com.example.tinysteps_1.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.example.tinysteps_1.R
+import kotlinx.coroutines.CancellationException
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -66,6 +75,7 @@ class SignInViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun signIn(email: String, password: String) {
+        if (_uiState.value.isLoading) return
         if (email.isBlank() || password.isBlank()) {
             _uiState.value = SignInViewModelState(
                 errorMessage = "Please enter email and password"
@@ -112,6 +122,40 @@ class SignInViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.value = SignInViewModelState(
                     errorMessage = errorCode
                         ?: "Sign in failed. Please try again."
+                )
+            }
+        }
+    }
+
+    fun signInWithGoogle(context: Context) {
+        if (_uiState.value.isLoading) return
+        _uiState.value = SignInViewModelState(isLoading = true)
+        viewModelScope.launch {
+            try {
+                val option = GetSignInWithGoogleOption.Builder(
+                    context.getString(R.string.default_web_client_id)
+                ).build()
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(option)
+                    .build()
+                val credential = CredentialManager.create(context)
+                    .getCredential(context = context, request = request).credential
+                check(credential is CustomCredential &&
+                        credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    "Unsupported Google credential"
+                }
+                val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                val role = authRepository.signInWithGoogle(token)
+                _uiState.value = SignInViewModelState(isSuccess = true, userRole = role)
+            } catch (e: GetCredentialCancellationException) {
+                _uiState.value = SignInViewModelState()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("TinyStepsAuth", "Google sign-in failed", e)
+                _uiState.value = SignInViewModelState(
+                    errorMessage = (e as? FirebaseAuthException)?.errorCode
+                        ?: e.localizedMessage ?: "Google sign-in failed. Please try again."
                 )
             }
         }

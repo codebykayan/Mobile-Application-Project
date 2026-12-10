@@ -1,7 +1,6 @@
 ﻿
 package com.example.tinysteps_1.ui.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -113,11 +112,7 @@ fun SignInRoute(
             signInViewModel.signIn(email, password)
         },
         onGoogleSignIn = {
-            Toast.makeText(
-                context,
-                "Google Sign-In is not implemented yet",
-                Toast.LENGTH_SHORT
-            ).show()
+            signInViewModel.signInWithGoogle(context)
         },
         onForgotPassword = {
             signInViewModel.resetPassword(email)
@@ -420,6 +415,7 @@ fun SignInScreen(
 
             OutlinedButton(
                 onClick = onGoogleSignIn,
+                enabled = !uiState.isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp),

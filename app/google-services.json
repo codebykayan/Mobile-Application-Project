@@ -12,7 +12,12 @@
           "package_name": "com.example.tinystep_stage2"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "660262912972-o6utjfq12me1qjll4th6ddmbuto574qn.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyBFN1jS74DXL5H4CVslG8tL1ldJ_CXjrLg"
@@ -20,7 +25,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "660262912972-o6utjfq12me1qjll4th6ddmbuto574qn.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     },
@@ -31,7 +41,20 @@
           "package_name": "com.example.tinysteps_1"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "660262912972-0h0hjsob4es3q63k7np3uttdrv7jgcgs.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.tinysteps_1",
+            "certificate_hash": "236c5ef8e080fdab91b7724a047e5b0715ad4765"
+          }
+        },
+        {
+          "client_id": "660262912972-o6utjfq12me1qjll4th6ddmbuto574qn.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyBFN1jS74DXL5H4CVslG8tL1ldJ_CXjrLg"
@@ -39,7 +62,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "660262912972-o6utjfq12me1qjll4th6ddmbuto574qn.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

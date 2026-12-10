@@ -14,6 +14,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import android.util.Log
 import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.model.UserRole
 import com.example.tinysteps_1.data.repository.ChildRepository
 import com.example.tinysteps_1.data.repository.PairingRequestRepository
 import kotlinx.coroutines.CancellationException
@@ -75,7 +76,20 @@ fun AppNavigation(
                 val uid = auth.currentUserId
                 val destination = when {
                     uid == null -> Routes.ROLE_SELECTION
-                    !auth.isAnonymous -> Routes.PARENT_HOME
+                    !auth.isAnonymous -> try {
+                        when (auth.getCurrentUserRole()) {
+                            UserRole.PARENT, UserRole.TEACHER -> Routes.PARENT_HOME
+                            else -> {
+                                auth.signOut()
+                                Routes.PARENT_SIGNIN
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e("TinyStepsAuth", "Unable to restore adult session", e)
+                        Routes.PARENT_SIGNIN
+                    }
                     else -> try {
                         val request = PairingRequestRepository().getRequest(uid)
                         if (request != null && request.status == "approved" &&

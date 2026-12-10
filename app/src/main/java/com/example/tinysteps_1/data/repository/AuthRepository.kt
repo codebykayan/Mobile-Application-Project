@@ -5,6 +5,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.tasks.await
 import com.google.firebase.auth.EmailAuthProvider
+import com.google.firebase.auth.GoogleAuthProvider
 import com.example.tinysteps_1.data.model.Teacher
 import com.example.tinysteps_1.data.model.UserRole
 import com.google.firebase.firestore.firestore
@@ -164,6 +165,43 @@ class AuthRepository {
             )
     }
 
+    suspend fun signInWithGoogle(idToken: String): UserRole {
+        check(auth.currentUser?.isAnonymous != true) {
+            "Sign out of the child session first."
+        }
+        val credential = GoogleAuthProvider.getCredential(idToken, null)
+        val user = auth.signInWithCredential(credential).await().user
+            ?: error("Google sign-in failed")
+        try {
+            val db = Firebase.firestore
+            val parentRef = db.collection("parents").document(user.uid)
+            val teacherRef = db.collection("teachers").document(user.uid)
+            return db.runTransaction { tx ->
+                val parent = tx.get(parentRef)
+                val teacher = tx.get(teacherRef)
+                check(!(parent.exists() && teacher.exists())) { "Account has conflicting roles" }
+                when {
+                    parent.exists() -> UserRole.PARENT
+                    teacher.exists() -> UserRole.TEACHER
+                    else -> {
+                        val email = user.email ?: error("Google account has no email")
+                        check(user.isEmailVerified) { "Google email is not verified" }
+                        tx.set(parentRef, Parent(
+                            parentId = user.uid,
+                            name = user.displayName?.takeIf { it.isNotBlank() }
+                                ?: email.substringBefore("@"),
+                            email = email
+                        ))
+                        UserRole.PARENT
+                    }
+                }
+            }.await()
+        } catch (e: Exception) {
+            if (auth.currentUser?.uid == user.uid) auth.signOut()
+            throw e
+        }
+    }
+
     suspend fun changePassword(
         currentPassword: String,
         newPassword: String
@@ -173,6 +211,10 @@ class AuthRepository {
 
         require(!user.isAnonymous) {
             "Anonymous users cannot change their password here"
+        }
+
+        check(user.providerData.any { it.providerId == EmailAuthProvider.PROVIDER_ID }) {
+            "This account uses Google. Manage its password in your Google account."
         }
 
         val email = user.email
