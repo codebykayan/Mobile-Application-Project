@@ -74,6 +74,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import androidx.lifecycle.viewModelScope
+import com.example.tinysteps_1.data.repository.AuthRepository
+import com.example.tinysteps_1.data.repository.ParentRepository
+import com.example.tinysteps_1.data.repository.ChildRepository
+import com.example.tinysteps_1.data.repository.TaskRepository
+import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
+import com.example.tinysteps_1.data.repository.TaskStepRepository
+import com.example.tinysteps_1.data.repository.StepProgressRepository
+import com.example.tinysteps_1.data.repository.NotificationRepository
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 
 enum class TaskStatus {
     ALL,
@@ -119,71 +131,243 @@ data class ParentHomeUiState(
     val unreadNotificationCount: Int = 3
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ParentHomeViewModel : ViewModel() {
-    private val allTasks = listOf(
-        ParentTaskUi(
-            id = "t1",
-            title = "Get Ready for School",
-            child = ChildUi("1", "Sara", "🐰"),
-            status = TaskStatus.ACTIVE,
-            completedSteps = 5,
-            totalSteps = 6
-        ),
-        ParentTaskUi(
-            id = "t2",
-            title = "Clean My Room",
-            child = ChildUi("2", "Omar", "🐻"),
-            status = TaskStatus.ACTIVE,
-            completedSteps = 2,
-            totalSteps = 4
-        ),
-        ParentTaskUi(
-            id = "t3",
-            title = "Homework Time",
-            child = ChildUi("1", "Sara", "🐰"),
-            status = TaskStatus.NOT_STARTED,
-            completedSteps = 0,
-            totalSteps = 5
-        ),
-        ParentTaskUi(
-            id = "t4",
-            title = "Feed the Cat",
-            child = ChildUi("2", "Omar", "🐻"),
-            status = TaskStatus.COMPLETED,
-            completedSteps = 3,
-            totalSteps = 3
-        )
-    )
 
-    private val childrenList = listOf(
-        ChildUi("1", "Sara", "🐰"),
-        ChildUi("2", "Omar", "🐻")
-    )
+    private val authRepository = AuthRepository()
+    private val parentRepository = ParentRepository()
+    private val childRepository = ChildRepository()
+    private val taskRepository = TaskRepository()
+    private val assignmentRepository = TaskAssignmentRepository()
+    private val stepRepository = TaskStepRepository()
+    private val progressRepository = StepProgressRepository()
+    private val notificationRepository = NotificationRepository()
+
+    private var allTasks = emptyList<ParentTaskUi>()
 
     var uiState by mutableStateOf(
         ParentHomeUiState(
-            greetingName = "Huda",
-            activeTasksCount = 3,
-            completedTasksCount = 1,
-            children = childrenList,
-            selectedChildId = null,
-            selectedStatus = TaskStatus.ACTIVE,
-            tasks = filterTasks(allTasks, null, TaskStatus.ACTIVE)
+            greetingName = "",
+            activeTasksCount = 0,
+            completedTasksCount = 0,
+            unreadNotificationCount = 0
         )
     )
         private set
 
+    init {
+        loadParentName()
+        loadData()
+    }
+    private fun loadParentName() {
+        viewModelScope.launch {
+            authRepository.observeCurrentUserId()
+                .flatMapLatest { uid ->
+                    if (uid == null) {
+                        flowOf("")
+                    } else {
+                        parentRepository.getParent(uid)
+                            .map { parent ->
+                                parent?.name.orEmpty()
+                            }
+                            .catch { error ->
+                                android.util.Log.e(
+                                    "ParentHome",
+                                    "Failed to load parent name",
+                                    error
+                                )
+                                emit("")
+                            }
+                    }
+                }
+                .collect { name ->
+                    uiState = uiState.copy(
+                        greetingName = name
+                    )
+                }
+        }
+    }
+    private fun <T> combineLists(
+        flows: List<Flow<List<T>>>
+    ): Flow<List<T>> {
+        return flows.fold(flowOf(emptyList<T>())) { result, next ->
+            combine(result, next) { first, second ->
+                first + second
+            }
+        }
+    }
+
+    private fun loadData() {
+        viewModelScope.launch {
+            authRepository.observeCurrentUserId()
+                .flatMapLatest { uid ->
+                    if (uid == null) {
+                        flowOf(ParentHomeUiState(
+                            greetingName = "",
+                            activeTasksCount = 0,
+                            completedTasksCount = 0,
+                            unreadNotificationCount = 0
+                        ))
+                    } else {
+                        val childrenFlow =
+                            childRepository.getChildren(uid)
+
+                        val tasksFlow = combine(
+                            childrenFlow,
+                            taskRepository.getTasks(uid)
+                        ) { children, tasks ->
+                            children to tasks
+                        }.flatMapLatest { (children, tasks) ->
+
+                            val childMap = children.associateBy {
+                                it.childId
+                            }
+
+                            val taskFlows = tasks.map { task ->
+                                assignmentRepository
+                                    .getForTask(task.taskId)
+                                    .flatMapLatest { assignments ->
+
+                                        val assignmentFlows =
+                                            assignments.mapNotNull { assignment ->
+
+                                                val child =
+                                                    childMap[assignment.childId]
+                                                        ?: return@mapNotNull null
+
+                                                combine(
+                                                    stepRepository.getSteps(task.taskId),
+                                                    progressRepository.getProgress(
+                                                        assignment.assignmentId
+                                                    )
+                                                ) { steps, progress ->
+
+                                                    val completedIds = progress
+                                                        .filter { it.completed }
+                                                        .map { it.stepId }
+                                                        .toSet()
+
+                                                    listOf(
+                                                        ParentTaskUi(
+                                                            id = task.taskId,
+                                                            title = task.title,
+                                                            child = ChildUi(
+                                                                child.childId,
+                                                                child.name,
+                                                                "👤"
+                                                            ),
+                                                            status = when (assignment.status) {
+                                                                "COMPLETED" ->
+                                                                    TaskStatus.COMPLETED
+                                                                "IN_PROGRESS" ->
+                                                                    TaskStatus.ACTIVE
+                                                                else ->
+                                                                    TaskStatus.NOT_STARTED
+                                                            },
+                                                            completedSteps = steps.count {
+                                                                it.stepId in completedIds
+                                                            },
+                                                            totalSteps = steps.size
+                                                        )
+                                                    )
+                                                }
+                                            }
+
+                                        combineLists(assignmentFlows)
+                                    }
+                            }
+
+                            combineLists(taskFlows)
+                        }
+
+                        combine(
+                            childrenFlow,
+                            tasksFlow,
+                            notificationRepository.observeMyNotifications()
+                        ) { children, tasks, notifications ->
+
+                            ParentHomeUiState(
+                                greetingName = uiState.greetingName,
+                                children = children.map {
+                                    ChildUi(
+                                        it.childId,
+                                        it.name,
+                                        "👤"
+                                    )
+                                },
+                                activeTasksCount = tasks.count {
+                                    it.status != TaskStatus.COMPLETED
+                                },
+                                completedTasksCount = tasks.count {
+                                    it.status == TaskStatus.COMPLETED
+                                },
+                                unreadNotificationCount = notifications.count {
+                                    !it.read
+                                },
+                                tasks = tasks
+                            )
+                        }
+                    }
+                }
+                .catch { error ->
+                    android.util.Log.e(
+                        "ParentHome",
+                        "Failed to load Firebase data",
+                        error
+                    )
+
+                    allTasks = emptyList()
+
+                    uiState = ParentHomeUiState(
+                        greetingName = uiState.greetingName,
+                        activeTasksCount = 0,
+                        completedTasksCount = 0,
+                        unreadNotificationCount = 0
+                    )
+                }
+                .collect { state ->
+
+                    allTasks = state.tasks
+
+                    val selectedChild = uiState.selectedChildId
+                        ?.takeIf { id ->
+                            state.children.any { it.id == id }
+                        }
+
+                    uiState = state.copy(
+                        greetingName = uiState.greetingName,
+                        selectedChildId = selectedChild,
+                        selectedStatus = uiState.selectedStatus,
+                        selectedTab = uiState.selectedTab,
+                        tasks = filterTasks(
+                            allTasks,
+                            selectedChild,
+                            uiState.selectedStatus
+                        )
+                    )
+                }
+        }
+    }
+
     fun onChildFilterSelected(childId: String?) {
         uiState = uiState.copy(
             selectedChildId = childId,
-            tasks = filterTasks(allTasks, childId, uiState.selectedStatus)
+            tasks = filterTasks(
+                allTasks,
+                childId,
+                uiState.selectedStatus
+            )
         )
     }
 
     fun onStatusFilterSelected(status: TaskStatus) {
         uiState = uiState.copy(
             selectedStatus = status,
-            tasks = filterTasks(allTasks, uiState.selectedChildId, status)
+            tasks = filterTasks(
+                allTasks,
+                uiState.selectedChildId,
+                status
+            )
         )
     }
 
@@ -197,18 +381,28 @@ class ParentHomeViewModel : ViewModel() {
         status: TaskStatus
     ): List<ParentTaskUi> {
         return tasks.filter { task ->
-            val childMatches = childId == null || task.child.id == childId
+
+            val childMatches =
+                childId == null || task.child.id == childId
+
             val statusMatches = when (status) {
                 TaskStatus.ALL -> true
-                TaskStatus.ACTIVE -> task.status == TaskStatus.ACTIVE || task.status == TaskStatus.NOT_STARTED
-                TaskStatus.NOT_STARTED -> task.status == TaskStatus.NOT_STARTED
-                TaskStatus.COMPLETED -> task.status == TaskStatus.COMPLETED
+
+                TaskStatus.ACTIVE ->
+                    task.status == TaskStatus.ACTIVE ||
+                            task.status == TaskStatus.NOT_STARTED
+
+                TaskStatus.NOT_STARTED ->
+                    task.status == TaskStatus.NOT_STARTED
+
+                TaskStatus.COMPLETED ->
+                    task.status == TaskStatus.COMPLETED
             }
+
             childMatches && statusMatches
         }
     }
 }
-
 @Composable
 fun ParentHomeRoute(
     onTaskClick: (String) -> Unit,
@@ -276,7 +470,7 @@ fun ParentHomeScreen(
                     ) {
                         Column {
                             Text(
-                                text = stringResource(id = R.string.greeting_huda),
+                                text = "Good morning, ${uiState.greetingName}",
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Medium

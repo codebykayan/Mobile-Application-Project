@@ -54,6 +54,14 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.tinysteps_1.data.repository.TaskRepository
+import com.example.tinysteps_1.data.repository.TaskStepRepository
+import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
+import com.example.tinysteps_1.data.repository.ChildRepository
+import com.example.tinysteps_1.data.repository.StepProgressRepository
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
@@ -69,6 +77,8 @@ data class TaskStepStatusUi(
 data class TaskDetailsUiState(
     val taskId: String = "",
     val title: String = "",
+    val description: String = "",
+    val starsOnCompletion: Int = 10,
     val childName: String = "",
     val childAvatar: String = "",
     val status: TaskStatus = TaskStatus.ACTIVE,
@@ -88,55 +98,117 @@ data class TaskDetailsUiState(
 }
 
 class TaskDetailsViewModel : ViewModel() {
-    private val sampleTaskDetailsMap = mapOf(
-        "t1" to TaskDetailsUiState(
-            taskId = "t1",
-            title = "Get Ready for School",
-            childName = "Sara",
-            childAvatar = "🐰",
-            status = TaskStatus.ACTIVE,
-            completedSteps = 5,
-            totalSteps = 6,
-            assignedAt = "Sun, 4 Oct · 6:30 AM",
-            updatedAt = "2 min ago",
-            steps = listOf(
-                TaskStepStatusUi("s1", "Make your bed", isCompleted = true, stepNumber = 1),
-                TaskStepStatusUi("s2", "Brush your teeth", isCompleted = true, stepNumber = 2),
-                TaskStepStatusUi("s3", "Wash your face", isCompleted = true, stepNumber = 3),
-                TaskStepStatusUi("s4", "Put on your uniform", isCompleted = true, stepNumber = 4),
-                TaskStepStatusUi("s5", "Eat your breakfast", isCompleted = true, stepNumber = 5),
-                TaskStepStatusUi("s6", "Pack your school bag", isCompleted = false, isCurrent = true, stepNumber = 6)
-            )
-        ),
-        "t2" to TaskDetailsUiState(
-            taskId = "t2",
-            title = "Clean My Room",
-            childName = "Omar",
-            childAvatar = "🐻",
-            status = TaskStatus.ACTIVE,
-            completedSteps = 2,
-            totalSteps = 4,
-            assignedAt = "Sun, 4 Oct · 7:00 AM",
-            updatedAt = "15 min ago",
-            steps = listOf(
-                TaskStepStatusUi("s1", "Pick up toys", isCompleted = true, stepNumber = 1),
-                TaskStepStatusUi("s2", "Make the bed", isCompleted = true, stepNumber = 2),
-                TaskStepStatusUi("s3", "Organize desk", isCompleted = false, isCurrent = true, stepNumber = 3),
-                TaskStepStatusUi("s4", "Vacuum floor", isCompleted = false, isCurrent = false, stepNumber = 4)
-            )
-        )
-    )
+    private val taskRepository = TaskRepository()
+    private val taskStepRepository = TaskStepRepository()
+    private val taskAssignmentRepository = TaskAssignmentRepository()
+    private val childRepository = ChildRepository()
+    private val stepProgressRepository = StepProgressRepository()
+
 
     var uiState by mutableStateOf(TaskDetailsUiState())
         private set
 
     fun initialize(taskId: String) {
-        val loadedTask = sampleTaskDetailsMap[taskId] ?: sampleTaskDetailsMap["t1"]!!
-        uiState = loadedTask.copy(taskId = taskId)
+        uiState = TaskDetailsUiState(
+            taskId = taskId,
+            isLoading = true
+        )
+
+        viewModelScope.launch {
+            try {
+                val task = taskRepository.getTask(taskId)
+                    ?: error("Task not found")
+
+                check(!task.archived) { "Task is archived" }
+                val steps = taskStepRepository.getSteps(taskId).first()
+                val assignments = taskAssignmentRepository
+                    .getForTask(taskId).first()
+
+                check(assignments.isNotEmpty()) {
+                    "This task has no assigned children"
+                }
+
+                check(assignments.size == 1) {
+                    "Please select a child to view task progress"
+                }
+
+                val assignment = assignments.singleOrNull()
+
+                val child = assignment?.let {
+                    childRepository.getChild(it.childId)
+                }
+
+                val completedIds = assignment?.let {
+                    stepProgressRepository
+                        .getProgress(it.assignmentId)
+                        .first()
+                        .filter { progress -> progress.completed }
+                        .map { progress -> progress.stepId }
+                        .toSet()
+                } ?: emptySet()
+
+                uiState = uiState.copy(
+                    title = task.title,
+                    description = task.description.orEmpty(),
+                    starsOnCompletion = task.starsOnCompletion,
+                    childName = child?.name.orEmpty(),
+                    childAvatar = if (child != null) "👤" else "",
+                    status = when (assignment?.status) {
+                        "COMPLETED" -> TaskStatus.COMPLETED
+                        "IN_PROGRESS" -> TaskStatus.ACTIVE
+                        else -> TaskStatus.NOT_STARTED
+                    },
+                    completedSteps = steps.count { it.stepId in completedIds },
+                    totalSteps = steps.size,
+                    steps = steps.map { step ->
+                        TaskStepStatusUi(
+                            id = step.stepId,
+                            instruction = step.instruction,
+                            isCompleted = step.stepId in completedIds,
+                            isCurrent = assignment?.status == "IN_PROGRESS" &&
+                                    step.stepId == steps.firstOrNull {
+                                it.stepId !in completedIds
+                            }?.stepId,
+                            stepNumber = step.stepNumber
+                        )
+                    },
+                    isLoading = false
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = e.message ?: "Failed to load task"
+                )
+            }
+        }
     }
 
     fun deleteTask(onSuccess: () -> Unit) {
-        onSuccess()
+        if (uiState.isLoading || uiState.taskId.isBlank()) return
+
+        viewModelScope.launch {
+            uiState = uiState.copy(
+                isLoading = true,
+                errorMessage = null
+            )
+
+            try {
+                taskRepository.archiveTask(uiState.taskId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = e.message ?: "Failed to archive task"
+                )
+                return@launch
+            }
+
+            uiState = uiState.copy(isLoading = false)
+            onSuccess()
+        }
     }
 }
 
@@ -173,6 +245,29 @@ fun TaskDetailsScreen(
     modifier: Modifier = Modifier
 ) {
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    if (uiState.isLoading || uiState.errorMessage != null) {
+        Box(
+            modifier = modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            if (uiState.isLoading) {
+                CircularProgressIndicator()
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = uiState.errorMessage.orEmpty(),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    TextButton(onClick = onBack) {
+                        Text("Go back")
+                    }
+                }
+            }
+        }
+        return
+    }
 
     // Delete Task Confirmation Dialog
     if (showDeleteConfirmDialog) {
@@ -410,7 +505,24 @@ fun TaskSummaryCard(
                     ),
                     color = MaterialTheme.colorScheme.onSurface
                 )
+                if (uiState.description.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
 
+                    Text(
+                        text = uiState.description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = "⭐ ${uiState.starsOnCompletion} stars",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary
+                )
                 Spacer(modifier = Modifier.height(6.dp))
 
                 // Child Avatar & Name

@@ -60,6 +60,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 data class AddEditStepUiState(
     val stepId: String? = null,
@@ -77,29 +85,26 @@ class AddEditStepViewModel : ViewModel() {
     var uiState by mutableStateOf(AddEditStepUiState())
         private set
 
-    fun initialize(taskId: String?, stepId: String?) {
-        if (stepId != null && stepId.isNotBlank()) {
-            uiState = AddEditStepUiState(
-                stepId = stepId,
-                instruction = "Put on your pajamas",
-                hint = "The blue ones are on your bed",
-                imageUri = "mock_gallery_photo",
-                stepNumber = 2,
-                totalSteps = 4,
-                isEditMode = true
-            )
-        } else {
-            uiState = AddEditStepUiState(
-                stepId = null,
-                instruction = "",
-                hint = "",
-                imageUri = null,
-                stepNumber = 5,
-                totalSteps = 5,
-                isEditMode = false
-            )
-        }
+    fun initialize(
+        taskId: String?,
+        stepId: String?,
+        existingStep: TaskStepUi? = null,
+        stepsCount: Int = 0
+    ) {
+        val isEditMode = !stepId.isNullOrBlank()
+
+        uiState = AddEditStepUiState(
+            stepId = stepId,
+            instruction = existingStep?.instruction.orEmpty(),
+            hint = existingStep?.hint.orEmpty(),
+            imageUri = existingStep?.imageUri,
+            stepNumber = existingStep?.stepNumber ?: (stepsCount + 1),
+            totalSteps = if (isEditMode) stepsCount.coerceAtLeast(1)
+            else stepsCount + 1,
+            isEditMode = isEditMode
+        )
     }
+
 
     fun onInstructionChange(text: String) {
         uiState = uiState.copy(instruction = text, errorMessage = null)
@@ -124,7 +129,18 @@ class AddEditStepViewModel : ViewModel() {
         }
         return true
     }
+    fun getStepData(): TaskStepUi? {
+        if (!validateAndSave()) return null
 
+        return TaskStepUi(
+            id = uiState.stepId
+                ?: java.util.UUID.randomUUID().toString(),
+            instruction = uiState.instruction.trim(),
+            imageUri = uiState.imageUri,
+            stepNumber = uiState.stepNumber,
+            hint = uiState.hint.trim()
+        )
+    }
     fun onDeleteStep(stepId: String) {
         // Shared mock state logic
     }
@@ -466,13 +482,38 @@ fun StepPhotoCard(
             .background(Color(0xFFEAF4F6)),
         contentAlignment = Alignment.Center
     ) {
-        // Center Illustration / Icon
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+        val context = LocalContext.current
+
+        val bitmap by produceState<android.graphics.Bitmap?>(
+            initialValue = null,
+            key1 = imageUri
         ) {
+            value = null
+            value = withContext(Dispatchers.IO) {
+                imageUri?.let { uri ->
+                    try {
+                        context.contentResolver
+                            .openInputStream(Uri.parse(uri))
+                            ?.use { BitmapFactory.decodeStream(it) }
+                    } catch (e: Exception) {
+                        null
+                    }
+                }
+            }
+        }
+
+        val selectedBitmap = bitmap
+
+        if (selectedBitmap != null) {
+            Image(
+                bitmap = selectedBitmap.asImageBitmap(),
+                contentDescription = "Step photo",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
             Text(
-                text = if (imageUri != null) "👕" else "📷",
+                text = "📷",
                 fontSize = 72.sp
             )
         }
