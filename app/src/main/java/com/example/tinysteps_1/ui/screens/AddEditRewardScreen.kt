@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,6 +64,7 @@ import com.example.tinysteps_1.data.repository.RewardRepository
 import com.example.tinysteps_1.data.model.UserRole
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -81,7 +83,8 @@ data class AddEditRewardUiState(
     val isLoading: Boolean = false,
     val isReady: Boolean = true,
     val saved: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val loadFailed: Boolean = false
 )
 
 class AddEditRewardViewModel : ViewModel() {
@@ -90,14 +93,25 @@ class AddEditRewardViewModel : ViewModel() {
     private val children = ChildRepository()
     private var loadJob: Job? = null
     private var parentId: String? = null
+    private var timeoutJob: Job? = null
+    private var writing = false
     var uiState by mutableStateOf(AddEditRewardUiState(isLoading = true, isReady = false))
         private set
 
     fun initialize(rewardId: String?) {
+        if (writing) return
         loadJob?.cancel()
+        timeoutJob?.cancel()
         parentId = null
         val id = rewardId?.takeIf { it.isNotBlank() && it != "new" }
         uiState = AddEditRewardUiState(rewardId = id, isEditMode = id != null, isLoading = true, isReady = false)
+        timeoutJob = viewModelScope.launch {
+            delay(15_000)
+            if (!uiState.isReady && uiState.isLoading) {
+                loadJob?.cancel()
+                uiState = uiState.copy(isLoading = false, loadFailed = true, errorMessage = "Unable to load reward details.")
+            }
+        }
         loadJob = viewModelScope.launch {
             try {
                 val uid = auth.currentUserId ?: error("Please sign in as a parent first")
@@ -115,23 +129,31 @@ class AddEditRewardViewModel : ViewModel() {
                         starsRequired = reward?.starsRequired ?: 30,
                         children = items,
                         selectedChildIds = (reward?.childIds?.toSet() ?: ids).intersect(ids),
-                        isLoading = false, isReady = true
+                        isLoading = false, isReady = true, loadFailed = false, errorMessage = null
                     ) else uiState.copy(children = items, selectedChildIds = uiState.selectedChildIds.intersect(ids))
+                    if (first) timeoutJob?.cancel()
                     first = false
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                uiState = uiState.copy(isLoading = false, isReady = false, errorMessage = e.message ?: "Unable to load reward")
+                timeoutJob?.cancel()
+                uiState = uiState.copy(
+                    isLoading = writing,
+                    isReady = false, loadFailed = true,
+                    errorMessage = e.message ?: "Unable to load reward"
+                )
             }
         }
     }
+
+    fun retry() { if (!writing && uiState.loadFailed) initialize(uiState.rewardId) }
 
     private fun editable() = uiState.isReady && !uiState.isLoading && !uiState.saved
     fun onNameChange(newName: String) { if (editable()) uiState = uiState.copy(name = newName, errorMessage = null) }
     fun onImageSelected(image: String) { if (editable()) uiState = uiState.copy(selectedImage = image) }
     fun onStarsChange(newStars: Int) { if (editable() && newStars > 0) uiState = uiState.copy(starsRequired = newStars, errorMessage = null) }
     fun onChildSelected(childId: String) {
-        if (!editable()) return
+        if (!editable() || uiState.children.none { it.id == childId }) return
         val ids = uiState.selectedChildIds
         uiState = uiState.copy(selectedChildIds = if (childId in ids) ids - childId else ids + childId, errorMessage = null)
     }
@@ -157,6 +179,7 @@ class AddEditRewardViewModel : ViewModel() {
         performWrite { rewards.archiveReward(id) }
     }
     private fun performWrite(action: suspend () -> Unit) {
+        writing = true
         uiState = uiState.copy(isLoading = true, errorMessage = null)
         viewModelScope.launch {
             try {
@@ -165,6 +188,7 @@ class AddEditRewardViewModel : ViewModel() {
                 uiState = uiState.copy(isLoading = false, saved = true)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { uiState = uiState.copy(isLoading = false, errorMessage = e.message ?: "Unable to save reward") }
+            finally { writing = false }
         }
     }
 }
@@ -192,6 +216,7 @@ fun AddEditRewardRoute(
         onChildSelected = viewModel::onChildSelected,
         onSave = viewModel::save,
         onArchive = viewModel::archive,
+        onRetry = viewModel::retry,
         onBack = onBack,
         modifier = modifier
     )
@@ -207,8 +232,10 @@ fun AddEditRewardScreen(
     onSave: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    onArchive: (() -> Unit)? = null
+    onArchive: (() -> Unit)? = null,
+    onRetry: () -> Unit = {}
 ) {
+    val editable = uiState.isReady && !uiState.isLoading && !uiState.saved
     var confirmArchive by remember { mutableStateOf(false) }
     if (confirmArchive) {
         AlertDialog(onDismissRequest = { confirmArchive = false },
@@ -269,6 +296,10 @@ fun AddEditRewardScreen(
                 )
             }
 
+            if (uiState.loadFailed && !uiState.isLoading) {
+                TextButton(onClick = onRetry) { Text("Retry loading") }
+            }
+
             // Reward Name Label & Input
             Text(
                 text = stringResource(id = R.string.label_reward_name),
@@ -282,6 +313,7 @@ fun AddEditRewardScreen(
 
             OutlinedTextField(
                 value = uiState.name,
+                enabled = editable,
                 onValueChange = onNameChange,
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = {
@@ -325,7 +357,8 @@ fun AddEditRewardScreen(
                         RewardImageOption(
                             emoji = emoji,
                             selected = uiState.selectedImage == emoji,
-                            onClick = { onImageSelected(emoji) }
+                            onClick = { onImageSelected(emoji) },
+                            enabled = editable
                         )
                     }
                 }
@@ -337,7 +370,8 @@ fun AddEditRewardScreen(
                         RewardImageOption(
                             emoji = emoji,
                             selected = uiState.selectedImage == emoji,
-                            onClick = { onImageSelected(emoji) }
+                            onClick = { onImageSelected(emoji) },
+                            enabled = editable
                         )
                     }
                 }
@@ -358,7 +392,8 @@ fun AddEditRewardScreen(
 
             StarsSelector(
                 starsRequired = uiState.starsRequired,
-                onStarsChange = onStarsChange
+                onStarsChange = onStarsChange,
+                enabled = editable
             )
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -375,6 +410,7 @@ fun AddEditRewardScreen(
             )
 
             Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -383,7 +419,8 @@ fun AddEditRewardScreen(
                         name = child.name,
                         avatar = child.avatarEmoji,
                         selected = uiState.selectedChildIds.contains(child.id),
-                        onClick = { onChildSelected(child.id) }
+                        onClick = { onChildSelected(child.id) },
+                        enabled = editable
                     )
                 }
             }
@@ -394,7 +431,7 @@ fun AddEditRewardScreen(
             // Save Reward Button
             Button(
                 onClick = onSave,
-                enabled = !uiState.isLoading && uiState.isReady && !uiState.saved,
+                enabled = editable && uiState.children.isNotEmpty(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp),
@@ -444,7 +481,8 @@ fun RewardImageOption(
     emoji: String,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val containerBg = if (selected) Color(0xFFE8F5EE) else Color.White
     val borderColor = if (selected) MaterialTheme.colorScheme.primary else Color(0xFFE2E8F0)
@@ -456,7 +494,7 @@ fun RewardImageOption(
             .clip(RoundedCornerShape(16.dp))
             .background(containerBg)
             .border(borderWidth, borderColor, RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(text = emoji, fontSize = 32.sp)
@@ -467,7 +505,8 @@ fun RewardImageOption(
 fun StarsSelector(
     starsRequired: Int,
     onStarsChange: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val approxTasks = maxOf(1, starsRequired / 10)
 
@@ -489,7 +528,7 @@ fun StarsSelector(
                 // Minus Button
                 IconButton(
                     onClick = { if (starsRequired > 5) onStarsChange(starsRequired - 5) },
-                    enabled = starsRequired > 5,
+                    enabled = enabled && starsRequired > 5,
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
@@ -529,6 +568,7 @@ fun StarsSelector(
                 // Plus Button
                 IconButton(
                     onClick = { onStarsChange(starsRequired + 5) },
+                    enabled = enabled && starsRequired <= Int.MAX_VALUE - 5,
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
@@ -559,10 +599,12 @@ fun RewardChildChip(
     avatar: String,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     FilterChip(
         selected = selected,
+        enabled = enabled,
         onClick = onClick,
         label = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -595,7 +637,7 @@ fun RewardChildChip(
             selectedLabelColor = MaterialTheme.colorScheme.primary
         ),
         border = FilterChipDefaults.filterChipBorder(
-            enabled = true,
+            enabled = enabled,
             selected = selected,
             borderColor = Color(0xFFCBD5E1),
             selectedBorderColor = MaterialTheme.colorScheme.primary,

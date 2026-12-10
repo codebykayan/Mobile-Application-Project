@@ -34,6 +34,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,7 +60,11 @@ import com.example.tinysteps_1.data.repository.RewardRequestRepository
 import com.example.tinysteps_1.data.repository.ChildRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.combine
+import android.util.Log
+import com.example.tinysteps_1.data.model.Reward
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 data class RewardUi(
@@ -75,7 +80,12 @@ data class RewardsUiState(
     val pendingRequestsCount: Int = 0,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
-    val selectedTab: ParentTab = ParentTab.REWARDS
+    val selectedTab: ParentTab = ParentTab.REWARDS,
+    val requestsLoading: Boolean = false,
+    val childrenLoading: Boolean = false,
+    val requestsError: String? = null,
+    val childrenError: String? = null,
+    val canAccess: Boolean = true
 )
 
 class RewardsViewModel : ViewModel() {
@@ -84,64 +94,103 @@ class RewardsViewModel : ViewModel() {
     private val rewardRequestRepository = RewardRequestRepository()
     private val childRepository = ChildRepository()
     private var observationJob: Job? = null
+    private var requestsJob: Job? = null
+    private var rawRewards: List<Reward> = emptyList()
+    private var childNames: Map<String, String> = emptyMap()
 
-    var uiState by mutableStateOf(RewardsUiState(isLoading = true))
+    var uiState by mutableStateOf(RewardsUiState(isLoading = true, canAccess = false))
         private set
 
-    init {
-        loadRewards()
-    }
+    init { loadRewards() }
 
     fun loadRewards() {
         observationJob?.cancel()
-        uiState = uiState.copy(
-            rewards = emptyList(),
-            pendingRequestsCount = 0,
-            isLoading = true,
-            errorMessage = null
-        )
+        requestsJob?.cancel()
+        rawRewards = emptyList()
+        childNames = emptyMap()
+        uiState = RewardsUiState(selectedTab = uiState.selectedTab,
+            isLoading = true, requestsLoading = true, childrenLoading = true,
+            canAccess = false)
         observationJob = viewModelScope.launch {
-            try {
-                val parentId = authRepository.currentUserId
-                    ?: error("Please sign in as a parent first")
-                check(!authRepository.isAnonymous) {
-                    "Please sign in as a parent first"
-                }
-                combine(
-                    rewardRepository.observeParentRewards(),
-                    rewardRequestRepository.observeParentRequests(parentId),
-                    childRepository.getChildren(parentId)
-                ) { rewards, requests, children ->
-                    val childNames = children.associate { it.childId to it.name }
-                    val rewardItems = rewards.map { reward ->
-                        RewardUi(
-                            id = reward.rewardId,
-                            name = reward.name,
-                            image = reward.image,
-                            starsRequired = reward.starsRequired,
-                            childNames = reward.childIds.mapNotNull { childNames[it] }
-                        )
-                    }
-                    val pendingCount = requests.count { it.status == "PENDING" }
-                    Pair(rewardItems, pendingCount)
-                }.collect { (rewards, pendingCount) ->
-                    uiState = uiState.copy(
-                        rewards = rewards,
-                        pendingRequestsCount = pendingCount,
-                        isLoading = false,
-                        errorMessage = null
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                uiState = uiState.copy(
-                    rewards = emptyList(),
-                    pendingRequestsCount = 0,
-                    isLoading = false,
-                    errorMessage = e.message ?: "Unable to load rewards"
-                )
+            val parentId = authRepository.currentUserId
+            if (parentId == null || authRepository.isAnonymous) {
+                uiState = uiState.copy(isLoading = false, requestsLoading = false,
+                    childrenLoading = false, errorMessage = "Please sign in as a parent first")
+                return@launch
             }
+            uiState = uiState.copy(canAccess = true)
+            launch {
+                observe("Rewards", { rewardRepository.observeParentRewards() },
+                    { message -> uiState = uiState.copy(isLoading = false, errorMessage = message) }) { rewards ->
+                    rawRewards = rewards
+                    updateRewardItems()
+                    uiState = uiState.copy(isLoading = false, errorMessage = null)
+                }
+            }
+            retryRequests()
+            launch {
+                observe("Children", { childRepository.getChildren(parentId) },
+                    { message -> uiState = uiState.copy(childrenLoading = false, childrenError = message) }) { children ->
+                    childNames = children.associate { it.childId to it.name }
+                    updateRewardItems()
+                    uiState = uiState.copy(childrenLoading = false, childrenError = null)
+                }
+            }
+        }
+    }
+
+    fun retryRequests() {
+        requestsJob?.cancel()
+        val parentId = authRepository.currentUserId
+        if (!uiState.canAccess || parentId == null || authRepository.isAnonymous) return
+        uiState = uiState.copy(requestsLoading = true, requestsError = null)
+        requestsJob = viewModelScope.launch {
+            observe("Requests", { rewardRequestRepository.observeParentRequests(parentId) },
+                { message -> uiState = uiState.copy(requestsLoading = false, requestsError = message) }) { requests ->
+                uiState = uiState.copy(pendingRequestsCount = requests.count { it.status == "PENDING" },
+                    requestsLoading = false, requestsError = null)
+            }
+        }
+    }
+
+    private fun updateRewardItems() {
+        uiState = uiState.copy(rewards = rawRewards.map { reward ->
+            RewardUi(reward.rewardId, reward.name, reward.image, reward.starsRequired,
+                reward.childIds.mapNotNull { childNames[it] })
+        })
+    }
+
+    // Only the first response has a deadline; successful listeners stay live.
+    private suspend fun <T> observe(
+        source: String,
+        flow: () -> Flow<List<T>>,
+        onError: (String) -> Unit,
+        onData: (List<T>) -> Unit
+    ) = kotlinx.coroutines.coroutineScope {
+        var received = false
+        Log.d("TinyStepsRewards", "$source: starting")
+        val watchdog = launch {
+            delay(15000L)
+            if (!received) {
+                Log.w("TinyStepsRewards", "$source: no initial response after 15 seconds")
+                onError("$source: no response yet. Please retry.")
+            }
+        }
+        try {
+            flow().collect { values ->
+                received = true
+                watchdog.cancel()
+                Log.d("TinyStepsRewards", "$source: received ${values.size} items")
+                onData(values)
+            }
+            onError("$source: data connection closed. Please retry.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("TinyStepsRewards", "$source: failed", e)
+            onError("$source: ${e.message ?: "Unable to load data"}")
+        } finally {
+            watchdog.cancel()
         }
     }
 
@@ -168,7 +217,9 @@ fun RewardsRoute(
             viewModel.onTabSelected(tab)
             onTabSelected(tab)
         },
-        modifier = modifier
+        modifier = modifier,
+        onRetry = viewModel::loadRewards,
+        onRetryRequests = viewModel::retryRequests
     )
 }
 
@@ -179,7 +230,9 @@ fun RewardsScreen(
     onAddReward: () -> Unit,
     onRequestsClick: () -> Unit,
     onTabSelected: (ParentTab) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRetry: () -> Unit = {},
+    onRetryRequests: () -> Unit = onRetry
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -196,130 +249,147 @@ fun RewardsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (uiState.isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.align(Alignment.Center),
-                    color = MaterialTheme.colorScheme.primary
-                )
-            } else if (uiState.errorMessage != null) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                item {
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Screen Title
                     Text(
-                        text = uiState.errorMessage,
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.bodyMedium
+                        text = stringResource(id = R.string.rewards_title),
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
                     )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    item {
-                        Spacer(modifier = Modifier.height(16.dp))
 
-                        // Screen Title
-                        Text(
-                            text = stringResource(id = R.string.rewards_title),
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontSize = 32.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                    // Sub-header Row: Rewards & Requests Chips
+                    RewardsHeaderRow(
+                        pendingRequestsCount = uiState.pendingRequestsCount,
+                        requestsLoading = uiState.requestsLoading,
+                        requestsUnavailable = uiState.requestsError != null,
+                        onRequestsClick = { if (uiState.canAccess) onRequestsClick() }
+                    )
 
-                        // Sub-header Row: Rewards & Requests Chips
-                        RewardsHeaderRow(
-                            pendingRequestsCount = uiState.pendingRequestsCount,
-                            onRequestsClick = onRequestsClick
-                        )
-
-                        Spacer(modifier = Modifier.height(20.dp))
-
-                        // Reward Info Banner
-                        RewardInfoBanner()
-
-                        Spacer(modifier = Modifier.height(16.dp))
-                    }
-
-                    // Reward List Items
-                    if (uiState.rewards.isEmpty()) {
-                        item {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 48.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = stringResource(id = R.string.empty_rewards_title),
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = stringResource(id = R.string.empty_rewards_subtitle),
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
+                    if (uiState.requestsError != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Unable to load reward requests.",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = onRetryRequests) { Text("Retry") }
                         }
-                    } else {
-                        items(uiState.rewards) { reward ->
-                            RewardCard(
-                                reward = reward,
-                                onClick = { onRewardClick(reward.id) }
+                    }
+                    Spacer(modifier = Modifier.height(20.dp))
+
+                    // Reward Info Banner
+                    RewardInfoBanner()
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+
+                if (uiState.childrenLoading) {
+                    item { Text("Loading child names…", style = MaterialTheme.typography.bodySmall) }
+                }
+                if (uiState.childrenError != null) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Unable to load child names.", modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = onRetry) { Text("Retry") }
+                        }
+                    }
+                }
+                // Empty means a successful response containing no rewards.
+                if (uiState.isLoading) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                } else if (uiState.errorMessage != null) {
+                    item {
+                        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(uiState.errorMessage, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                            Button(onClick = onRetry) { Text("Retry") }
+                        }
+                    }
+                } else if (uiState.rewards.isEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = stringResource(id = R.string.empty_rewards_title),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = stringResource(id = R.string.empty_rewards_subtitle),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
-
-                    item {
-                        Spacer(modifier = Modifier.height(90.dp))
+                } else {
+                    items(uiState.rewards) { reward ->
+                        RewardCard(
+                            reward = reward,
+                            onClick = { onRewardClick(reward.id) }
+                        )
                     }
                 }
 
-                // Green Floating "+ Add reward" Button
-                Button(
-                    onClick = onAddReward,
-                    shape = RoundedCornerShape(28.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = Color.White
-                    ),
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 20.dp, bottom = 20.dp)
-                        .height(56.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(id = R.string.btn_add_reward),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    )
+                item {
+                    Spacer(modifier = Modifier.height(90.dp))
                 }
+            }
+
+            // Green Floating "+ Add reward" Button
+            Button(
+                onClick = onAddReward,
+                enabled = uiState.canAccess,
+                shape = RoundedCornerShape(28.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = Color.White
+                ),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = 20.dp)
+                    .height(56.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(id = R.string.btn_add_reward),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                )
             }
         }
     }
@@ -329,7 +399,9 @@ fun RewardsScreen(
 fun RewardsHeaderRow(
     pendingRequestsCount: Int,
     onRequestsClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    requestsLoading: Boolean = false,
+    requestsUnavailable: Boolean = false
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -383,7 +455,10 @@ fun RewardsHeaderRow(
                     ),
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                if (pendingRequestsCount > 0) {
+                if (requestsLoading) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else if (!requestsUnavailable && pendingRequestsCount > 0) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
