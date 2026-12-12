@@ -261,7 +261,7 @@ class ChildHomeViewModel : ViewModel() {
                 }
 
                 // 3. Collect Task Assignments and observe actual step progress independently using authorized repositories
-                taskAssignmentRepository.getForChild(childId)
+                taskAssignmentRepository.getTodayForChild(childId)
                     .catch { e ->
                         if (uiState.childId == childId) {
                             uiState = uiState.copy(

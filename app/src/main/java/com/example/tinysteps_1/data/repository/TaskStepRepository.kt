@@ -10,6 +10,7 @@ import com.google.firebase.firestore.toObjects
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import com.example.tinysteps_1.data.model.StepImageCodec
 
 class TaskStepRepository {
     private val db = Firebase.firestore
@@ -56,6 +57,18 @@ class TaskStepRepository {
                 "Stars cannot be changed after a task is assigned"
             }
         }
+
+        taskSteps.forEach { step ->
+            val image = step.imageUri
+            if (StepImageCodec.isEncoded(image)) {
+                require(image!!.length <= StepImageCodec.MAX_ENCODED_LENGTH) { "Step photo is too large" }
+            } else if (image != null && !image.startsWith("https://")) {
+                require(existing[step.stepId]?.getString("imageUri") == image) {
+                    "Choose the step photo again before saving"
+                }
+            }
+        }
+        require(taskSteps.sumOf { it.imageUri?.length ?: 0 } <= 5_000_000) { "Task photos are too large" }
 
         db.runTransaction { tx ->
             val current = tx.get(taskRef)

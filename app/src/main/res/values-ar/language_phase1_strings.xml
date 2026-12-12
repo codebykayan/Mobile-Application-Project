@@ -1,0 +1,18 @@
+<resources>
+  <string name="ts_create_desc">الوصف (اختياري)</string>
+  <string name="ts_create_hint">أدخل وصف المهمة</string>
+  <string name="ts_create_stars">النجوم عند إكمال المهمة</string>
+  <string name="ts_add_step">إضافة خطوة</string>
+  <string name="ts_notice_task">تم إكمال المهمة!</string>
+  <string name="ts_notice_request">طلب مكافأة</string>
+  <string name="ts_notice_reward">تم الحصول على مكافأة!</string>
+  <string name="ts_notice_badge">تم الحصول على شارة جديدة!</string>
+  <string name="ts_notice_task_body">أكمل %1$s مهمة %2$s.</string>
+  <string name="ts_notice_request_body">طلب %1$s مكافأة %2$s.</string>
+  <string name="ts_notice_reward_body">حصل %1$s على مكافأة %2$s.</string>
+  <string name="ts_notice_badge_body">حصل %1$s على شارة %2$s.</string>
+  <string name="ts_badge_first">المهمة الأولى</string>
+  <string name="ts_badge_days">أربعة أيام</string>
+  <string name="ts_badge_early">المبكر</string>
+  <string name="ts_badge_ten">عشر مهام</string>
+</resources>

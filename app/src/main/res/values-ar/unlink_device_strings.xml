@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ts_link_device">ربط الجهاز</string>
+    <string name="ts_unlink_device">فك ارتباط الجهاز</string>
+    <string name="ts_unlink_confirm">هل تريد فك ارتباط الجهاز؟ ستظل جميع المهام والنجوم والمكافآت محفوظة.</string>
+    <string name="ts_device_status_loading">جارٍ التحقق من ارتباط الجهاز…</string>
+    <string name="ts_device_status_error">تعذر التحقق من ارتباط الجهاز</string>
+    <string name="ts_unlink_error">تعذر تحديث ارتباط الجهاز. يرجى المحاولة مرة أخرى.</string>
+</resources>

@@ -124,14 +124,13 @@ class SettingsViewModel(application: Application) :
             errorMessage = null
         )
 
-        applyAppLanguage(language)
-
         viewModelScope.launch {
             try {
                 val uid = authRepository.currentUserId
 
                 if (uid != null && !authRepository.isAnonymous) {
                     parentRepository.updateLanguage(uid, languageCode)
+                    applyAppLanguage(language)
                 }
             } catch (e: Exception) {
                 uiState.value = uiState.value.copy(

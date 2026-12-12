@@ -10,6 +10,11 @@ import com.google.firebase.firestore.snapshots
 import com.google.firebase.firestore.toObjects
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.delay
+import java.util.Calendar
 import kotlinx.coroutines.tasks.await
 
 class TaskAssignmentRepository {
@@ -46,6 +51,40 @@ class TaskAssignmentRepository {
         return assignments.whereEqualTo("taskId", taskId)
             .snapshots().map { it.toObjects<TaskAssignment>() }
     }
+
+    private fun dayStarts(): Flow<Long> = flow {
+        while (true) {
+            val start = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            emit(start)
+            delay(15_000L)
+        }
+    }.distinctUntilChanged()
+
+    private fun todayOnly(source: Flow<List<TaskAssignment>>): Flow<List<TaskAssignment>> =
+        combine(source, dayStarts()) { values, start ->
+            val end = Calendar.getInstance().apply {
+                timeInMillis = start
+                add(Calendar.DAY_OF_YEAR, 1)
+            }.timeInMillis
+            values.filter { assignment ->
+                val assigned = assignment.assignedAt?.toDate()?.time
+                val completed = assignment.completedAt?.toDate()?.time
+                (assigned == null || assigned < end) &&
+                        (assignment.status != TaskStatus.COMPLETED.name ||
+                                (completed != null && completed >= start && completed < end))
+            }
+        }
+
+    fun getTodayForChild(childId: String): Flow<List<TaskAssignment>> =
+        todayOnly(getForChild(childId))
+
+    fun getTodayForTask(taskId: String): Flow<List<TaskAssignment>> =
+        todayOnly(getForTask(taskId))
 
     suspend fun assign(taskId: String, childId: String) {
         require(taskId.isNotBlank() && childId.isNotBlank())

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ts_link_device">Link Device</string>
+    <string name="ts_unlink_device">Unlink Device</string>
+    <string name="ts_unlink_confirm">Unlink this device? All tasks, stars and rewards will be preserved.</string>
+    <string name="ts_device_status_loading">Checking device connection…</string>
+    <string name="ts_device_status_error">Unable to check device connection</string>
+    <string name="ts_unlink_error">Unable to update device connection. Please try again.</string>
+</resources>

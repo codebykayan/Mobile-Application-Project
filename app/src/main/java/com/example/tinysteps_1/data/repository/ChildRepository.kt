@@ -8,6 +8,9 @@ import com.google.firebase.firestore.firestore
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.firestore.toObjects
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
@@ -72,13 +75,14 @@ class ChildRepository {
         val parentId = currentParentId()
         val document = children.document()
 
-        document.set(
-            child.copy(
-                childId = document.id,
-                parentId = parentId,
-                isArchived = false
-            )
-        ).await()
+        val language = Firebase.firestore.collection("parents").document(parentId)
+            .get().await().getString("language")?.takeIf { it == "ar" || it == "en" } ?: "en"
+        document.set(child.copy(
+            childId = document.id,
+            parentId = parentId,
+            isArchived = false,
+            language = language
+        )).await()
     }
 
     // Update child information
@@ -132,6 +136,23 @@ class ChildRepository {
         }
         childRef.update("archived", true).await()
     }
+    fun observeLinkedLanguage(deviceUid: String): Flow<String> = channelFlow {
+        val user = Firebase.auth.currentUser
+        check(user?.uid == deviceUid && user.isAnonymous)
+        PairingRequestRepository().observeRequest(deviceUid).collectLatest { request ->
+            if (request == null || request.status != "approved" ||
+                request.deviceUid != deviceUid || request.requestId != deviceUid ||
+                request.childId.isBlank() || request.parentId.isBlank()) return@collectLatest
+            children.document(request.childId).snapshots().collect { child ->
+                if (child.exists() && child.getString("parentId") == request.parentId &&
+                    child.getBoolean("archived") != true && child.getBoolean("isArchived") != true) {
+                    val language = child.getString("language")
+                    if (language == "en" || language == "ar") send(language)
+                }
+            }
+        }
+    }
+
     suspend fun getLinkedChild(): Child? {
         val user = Firebase.auth.currentUser
             ?: error("Sign in first")

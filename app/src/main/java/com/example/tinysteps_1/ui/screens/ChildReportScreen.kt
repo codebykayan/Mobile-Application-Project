@@ -355,7 +355,18 @@ class ChildReportViewModel : ViewModel() {
                     childId = child.childId,
                     name = child.name,
                     age = child.age,
-                    avatar = "👤",
+                    avatar = when (child.buddyId) {
+                        "b1" -> "🐰"
+                        "b2" -> "🐻"
+                        "b3" -> "🐱"
+                        "b4" -> "🦊"
+                        "b5" -> "🐼"
+                        "b6" -> "🐸"
+                        "b7" -> "🦉"
+                        "b8" -> "🦁"
+                        "b9" -> "🦕"
+                        else -> "👤"
+                    },
                     avatarColor = child.avatarColor,
                     tasksCompleted = tasksCompleted,
                     tasksNotCompleted = recentTasks.count { !it.isCompleted },
@@ -434,7 +445,7 @@ fun ChildReportScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = uiState.errorMessage.orEmpty(),
+                    text = stringResource(R.string.final_report_error),
                     color = MaterialTheme.colorScheme.error,
                     textAlign = TextAlign.Center
                 )
@@ -444,7 +455,7 @@ fun ChildReportScreen(
                 androidx.compose.material3.TextButton(
                     onClick = onBack
                 ) {
-                    Text("Go back")
+                    Text(stringResource(R.string.final_go_back))
                 }
             }
         } else {
@@ -514,7 +525,7 @@ fun ChildReportScreen(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "${uiState.age} years old",
+                                    text = stringResource(R.string.final_child_age, uiState.age),
                                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -572,14 +583,14 @@ fun ChildReportScreen(
                     ) {
                         ReportSummaryCard(
                             valueText = uiState.tasksNotCompleted.toString(),
-                            label = "Incomplete Tasks",
+                            label = stringResource(R.string.final_incomplete_tasks),
                             color = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.weight(1f)
                         )
 
                         ReportSummaryCard(
                             valueText = "${uiState.completionRate}%",
-                            label = "Completion Rate",
+                            label = stringResource(R.string.final_completion_rate),
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f)
                         )

@@ -32,9 +32,16 @@ class ParentRepository {
     // Update the app language
     suspend fun updateLanguage(uid: String, language: String) {
         require(language == "en" || language == "ar")
-        parents.document(uid)
-            .update("language", language)
-            .await()
+        val db = Firebase.firestore
+        val children = db.collection("children")
+            .whereEqualTo("parentId", uid).get().await()
+        require(children.size() <= 499) { "Too many children for one language update" }
+        val batch = db.batch()
+        batch.update(parents.document(uid), "language", language)
+        children.documents.forEach { child ->
+            batch.update(child.reference, "language", language)
+        }
+        batch.commit().await()
     }
 
     // Update the parent's display name

@@ -7,4 +7,6 @@
     <string name="children_progress_age">%1$d years old</string>
     <string name="children_progress_open">View progress</string>
     <string name="tab_children_progress">Progress</string>
+    <string name="ts_step_instruction_required">Please enter what the child should do</string>
+    <string name="ts_step_photo_prepare_error">Unable to prepare photo</string>
 </resources>

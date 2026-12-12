@@ -7,4 +7,6 @@
     <string name="children_progress_age">%1$d سنوات</string>
     <string name="children_progress_open">عرض التقدم</string>
     <string name="tab_children_progress">التقدم</string>
+    <string name="ts_step_instruction_required">يرجى إدخال ما يجب على الطفل فعله</string>
+    <string name="ts_step_photo_prepare_error">تعذر تجهيز الصورة</string>
 </resources>

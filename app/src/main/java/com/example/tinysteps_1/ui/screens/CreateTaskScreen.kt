@@ -76,6 +76,7 @@ import com.example.tinysteps_1.data.repository.TaskRepository
 import com.example.tinysteps_1.data.repository.TaskStepRepository
 import com.example.tinysteps_1.data.repository.TaskAssignmentRepository
 import kotlinx.coroutines.flow.first
+import androidx.compose.material.icons.filled.Person
 
 data class TaskStepUi(
     val id: String,
@@ -130,7 +131,8 @@ class CreateTaskViewModel : ViewModel() {
                                 ChildUi(
                                     id = child.childId,
                                     name = child.name,
-                                    avatarEmoji = "👤"
+                                    avatarEmoji = "👤",
+                                    avatarColor = child.avatarColor
                                 )
                             }
                         )
@@ -596,7 +598,7 @@ fun CreateTaskScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "Description (optional)",
+                    text = stringResource(id = R.string.ts_create_desc),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
@@ -611,7 +613,7 @@ fun CreateTaskScreen(
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = {
                         Text(
-                            text = "Enter task description",
+                            text = stringResource(id = R.string.ts_create_hint),
                             color = Color(0xFF94A3B8)
                         )
                     },
@@ -627,7 +629,7 @@ fun CreateTaskScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "Stars on completion",
+                    text = stringResource(id = R.string.ts_create_stars),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
@@ -735,7 +737,7 @@ fun CreateTaskScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = stringResource(id = R.string.btn_add_step),
+                            text = stringResource(id = R.string.ts_add_step),
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold
@@ -789,7 +791,8 @@ fun CreateTaskScreen(
                             label = child.name,
                             avatar = child.avatarEmoji,
                             selected = uiState.selectedChildIds.contains(child.id),
-                            onClick = { onChildSelected(child.id) }
+                            onClick = { onChildSelected(child.id) },
+                            avatarColor = child.avatarColor
                         )
                     }
                 }
@@ -973,15 +976,25 @@ fun ChildSelectionChip(
     avatar: String?,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+    modifier: Modifier = Modifier,
+    avatarColor: Long = 0xFF2563EBL
+){
     FilterChip(
         selected = selected,
         onClick = onClick,
         label = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (avatar != null) {
-                    Text(text = avatar, fontSize = 16.sp)
+                    if (avatar == "👥") {
+                        Text(text = avatar, fontSize = 16.sp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = null,
+                            tint = Color(avatarColor),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     Spacer(modifier = Modifier.width(6.dp))
                 }
                 Text(

@@ -9,5 +9,6 @@ data class Child(
     val avatarColor: Long = 0xFFFFE3A3,
     val favoriteColor: Long = 0xFF2563EBL,
     val isArchived: Boolean = false,
-    val buddyId: String = ""
+    val buddyId: String = "",
+    val language: String = "en"
 )

@@ -1,0 +1,18 @@
+<resources>
+  <string name="ts_create_desc">Description (optional)</string>
+  <string name="ts_create_hint">Enter task description</string>
+  <string name="ts_create_stars">Stars on completion</string>
+  <string name="ts_add_step">Add step</string>
+  <string name="ts_notice_task">Task Completed!</string>
+  <string name="ts_notice_request">Reward Request</string>
+  <string name="ts_notice_reward">Reward Earned!</string>
+  <string name="ts_notice_badge">New Badge Earned!</string>
+  <string name="ts_notice_task_body">%1$s completed %2$s.</string>
+  <string name="ts_notice_request_body">%1$s requested %2$s.</string>
+  <string name="ts_notice_reward_body">%1$s earned %2$s.</string>
+  <string name="ts_notice_badge_body">%1$s earned the %2$s badge.</string>
+  <string name="ts_badge_first">First task</string>
+  <string name="ts_badge_days">4 days</string>
+  <string name="ts_badge_early">Early bird</string>
+  <string name="ts_badge_ten">10 tasks</string>
+</resources>

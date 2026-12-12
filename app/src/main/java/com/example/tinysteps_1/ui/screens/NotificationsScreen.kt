@@ -166,6 +166,22 @@ class NotificationsViewModel : ViewModel() {
         viewModelScope.launch {
             try {
                 repository.markAllRead()
+
+                _uiState.update { state ->
+                    state.copy(
+                        todayNotifications = state.todayNotifications.map {
+                            it.copy(isRead = true)
+                        },
+                        yesterdayNotifications = state.yesterdayNotifications.map {
+                            it.copy(isRead = true)
+                        },
+                        earlierNotifications = state.earlierNotifications.map {
+                            it.copy(isRead = true)
+                        },
+                        unreadCount = 0,
+                        errorMessage = null
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -465,7 +481,7 @@ fun NotificationRow(
         Column(
             modifier = Modifier.weight(1f)
         ) {
-            val formattedTitle = buildAnnotatedTitle(notification)
+            val formattedTitle = buildAnnotatedTitle(notification.copy(title = localizedNotificationTitle(notification)))
             Text(
                 text = formattedTitle,
                 style = MaterialTheme.typography.bodyLarge.copy(
@@ -478,7 +494,7 @@ fun NotificationRow(
             Spacer(modifier = Modifier.height(3.dp))
 
             Text(
-                text = notification.description,
+                text = localizedNotificationDescription(notification),
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -495,6 +511,47 @@ fun NotificationRow(
             )
         }
     }
+}
+
+@Composable
+private fun localizedNotificationTitle(notification: NotificationUi): String = when (notification.title) {
+    "Task Completed!" -> stringResource(R.string.ts_notice_task)
+    "Reward Request" -> stringResource(R.string.ts_notice_request)
+    "Reward Earned!" -> stringResource(R.string.ts_notice_reward)
+    "New Badge Earned!" -> stringResource(R.string.ts_notice_badge)
+    else -> notification.title
+}
+
+@Composable
+private fun localizedNotificationDescription(notification: NotificationUi): String {
+    val time = notification.timestamp
+    val raw = if (time.isNotBlank()) notification.description.removeSuffix(" · $time") else notification.description
+    val body = raw.removeSuffix(".")
+    val separator = when (notification.title) {
+        "Task Completed!" -> " completed "
+        "Reward Request" -> " requested "
+        "Reward Earned!", "New Badge Earned!" -> " earned "
+        else -> return notification.description
+    }
+    val parts = body.split(separator, limit = 2)
+    if (parts.size != 2) return notification.description
+    val translated = when (notification.title) {
+        "Task Completed!" -> stringResource(R.string.ts_notice_task_body, parts[0], parts[1])
+        "Reward Request" -> stringResource(R.string.ts_notice_request_body, parts[0], parts[1])
+        "Reward Earned!" -> stringResource(R.string.ts_notice_reward_body, parts[0], parts[1])
+        else -> {
+            val badge = parts[1].removePrefix("the ").removeSuffix(" badge")
+            val label = when (badge) {
+                "First task" -> stringResource(R.string.ts_badge_first)
+                "4 days" -> stringResource(R.string.ts_badge_days)
+                "Early bird" -> stringResource(R.string.ts_badge_early)
+                "10 tasks" -> stringResource(R.string.ts_badge_ten)
+                else -> badge
+            }
+            stringResource(R.string.ts_notice_badge_body, parts[0], label)
+        }
+    }
+    return listOf(translated, time).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
 @Composable

@@ -1,0 +1,19 @@
+﻿<resources>
+    <string name="final_archive_reward_title">أرشفة المكافأة؟</string>
+    <string name="final_archive_reward_message">هل أنت متأكد من أرشفة هذه المكافأة؟</string>
+    <string name="final_archive_action">أرشفة</string>
+    <string name="final_archive_reward_action">أرشفة المكافأة</string>
+    <string name="final_step_required">يرجى إدخال ما يجب على الطفل فعله</string>
+    <string name="final_step_photo_error">تعذر تحميل صورة الخطوة</string>
+    <string name="final_report_error">تعذر تحميل تقرير الطفل</string>
+    <string name="final_go_back">العودة</string>
+    <string name="final_child_age">العمر: %1$d سنوات</string>
+    <string name="final_incomplete_tasks">المهام غير المكتملة</string>
+    <string name="final_completion_rate">نسبة الإكمال</string>
+    <string name="final_select_child">يرجى اختيار طفل لعرض تقدم المهمة</string>
+    <string name="final_task_missing">المهمة غير موجودة</string>
+    <string name="final_task_archived">هذه المهمة مؤرشفة</string>
+    <string name="final_no_assigned_children">لم يتم إسناد المهمة لأي طفل</string>
+    <string name="final_task_not_assigned">هذه المهمة غير مسندة للطفل المحدد</string>
+    <string name="final_task_error">تعذر تحميل تفاصيل المهمة</string>
+</resources>

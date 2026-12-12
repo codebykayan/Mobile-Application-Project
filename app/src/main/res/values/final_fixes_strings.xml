@@ -1,0 +1,19 @@
+﻿<resources>
+    <string name="final_archive_reward_title">Archive reward?</string>
+    <string name="final_archive_reward_message">Are you sure you want to archive this reward?</string>
+    <string name="final_archive_action">Archive</string>
+    <string name="final_archive_reward_action">Archive reward</string>
+    <string name="final_step_required">Please enter what the child should do</string>
+    <string name="final_step_photo_error">Unable to load the step photo</string>
+    <string name="final_report_error">Unable to load the child report</string>
+    <string name="final_go_back">Go back</string>
+    <string name="final_child_age">%1$d years old</string>
+    <string name="final_incomplete_tasks">Incomplete Tasks</string>
+    <string name="final_completion_rate">Completion Rate</string>
+    <string name="final_select_child">Please select a child to view task progress</string>
+    <string name="final_task_missing">Task not found</string>
+    <string name="final_task_archived">This task is archived</string>
+    <string name="final_no_assigned_children">No children assigned to this task</string>
+    <string name="final_task_not_assigned">This task is not assigned to the selected child</string>
+    <string name="final_task_error">Unable to load task details</string>
+</resources>

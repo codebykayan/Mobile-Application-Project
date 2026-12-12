@@ -1,6 +1,14 @@
 package com.example.tinysteps_1.ui.screens
 
 import androidx.compose.foundation.background
+import coil.compose.AsyncImage
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.asImageBitmap
+import com.example.tinysteps_1.data.model.StepImageCodec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +65,8 @@ import com.example.tinysteps_1.ui.theme.TinyStepsTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 data class StepByStepTaskUiState(
@@ -92,7 +102,7 @@ class StepByStepTaskViewModel : ViewModel() {
      * restoring the first incomplete step using persisted progress.
      */
     fun initialize(taskId: String, childId: String) {
-        if (uiState.taskId == taskId && uiState.childId == childId && !uiState.isLoading && uiState.errorMessage == null) {
+        if (uiState.taskId == taskId && uiState.childId == childId && loadJob?.isActive == true && uiState.errorMessage == null) {
             return
         }
 
@@ -165,42 +175,49 @@ class StepByStepTaskViewModel : ViewModel() {
                 val taskTitle = taskObj.title
 
                 try {
-                    val steps = taskStepRepository.getSteps(taskId).first()
-                    val progressList = stepProgressRepository.getProgress(assignmentId).first()
-                    val completedStepIds = progressList.filter { it.completed }.map { it.stepId }.toSet()
+                    combine(
+                        taskStepRepository.getSteps(taskId),
+                        stepProgressRepository.getProgress(assignmentId),
+                        taskAssignmentRepository.getForChild(childId)
+                    ) { steps, progressList, currentAssignments ->
+                        Triple(steps, progressList, currentAssignments.firstOrNull { it.assignmentId == assignmentId })
+                    }.collect { (steps, progressList, currentAssignment) ->
+                        check(currentAssignment != null) { "Task assignment no longer exists." }
+                        val completedStepIds = progressList.filter { it.completed }.map { it.stepId }.toSet()
 
-                    val stepsUi = steps.mapIndexed { index, step ->
-                        TaskStepUi(
-                            id = step.stepId,
-                            instruction = step.instruction,
-                            stepNumber = index + 1,
-                            iconEmoji = step.imageUri ?: "🎒",
-                            isCompleted = step.stepId in completedStepIds,
-                            hint = step.detail
+                        val stepsUi = steps.mapIndexed { index, step ->
+                            TaskStepUi(
+                                id = step.stepId,
+                                instruction = step.instruction,
+                                stepNumber = index + 1,
+                                imageUri = step.imageUri,
+                                isCompleted = step.stepId in completedStepIds,
+                                hint = step.detail
+                            )
+                        }
+
+                        // Restore the first actual incomplete step
+                        val firstIncompleteIndex = stepsUi.indexOfFirst { !it.isCompleted }
+                        val currentIndex = if (firstIncompleteIndex == -1) {
+                            if (stepsUi.isNotEmpty()) stepsUi.size - 1 else 0
+                        } else {
+                            firstIncompleteIndex
+                        }
+
+                        val isDone = currentAssignment.status == "COMPLETED"
+
+                        uiState = uiState.copy(
+                            assignmentId = assignmentId,
+                            taskTitle = taskTitle,
+                            taskDescription = taskObj.description.orEmpty(),
+                            taskStars = taskObj.starsOnCompletion,
+                            steps = stepsUi,
+                            currentStepIndex = currentIndex,
+                            isLoading = false,
+                            errorMessage = null,
+                            isCompleted = isDone
                         )
                     }
-
-                    // Restore the first actual incomplete step
-                    val firstIncompleteIndex = stepsUi.indexOfFirst { !it.isCompleted }
-                    val currentIndex = if (firstIncompleteIndex == -1) {
-                        if (stepsUi.isNotEmpty()) stepsUi.size - 1 else 0
-                    } else {
-                        firstIncompleteIndex
-                    }
-
-                    val isDone = assignment.status == "COMPLETED"
-
-                    uiState = uiState.copy(
-                        assignmentId = assignmentId,
-                        taskTitle = taskTitle,
-                        taskDescription = taskObj.description.orEmpty(),
-                        taskStars = taskObj.starsOnCompletion,
-                        steps = stepsUi,
-                        currentStepIndex = currentIndex,
-                        isLoading = false,
-                        errorMessage = null,
-                        isCompleted = isDone
-                    )
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     uiState = uiState.copy(
@@ -246,8 +263,16 @@ class StepByStepTaskViewModel : ViewModel() {
                 val progressList = stepProgressRepository.getProgress(assignmentId).first()
                 val completedStepIds = progressList.filter { it.completed }.map { it.stepId }.toSet()
 
-                val updatedSteps = uiState.steps.map { step ->
-                    step.copy(isCompleted = step.id in completedStepIds || step.id == currentStep.id)
+                val latestSteps = taskStepRepository.getSteps(uiState.taskId).first()
+                val updatedSteps = latestSteps.mapIndexed { index, step ->
+                    TaskStepUi(
+                        id = step.stepId,
+                        instruction = step.instruction,
+                        stepNumber = index + 1,
+                        imageUri = step.imageUri,
+                        isCompleted = step.stepId in completedStepIds || step.stepId == currentStep.id,
+                        hint = step.detail
+                    )
                 }
 
                 // Find next actual incomplete step instead of simply currentStepIndex + 1
@@ -622,12 +647,25 @@ fun StepImageCard(
             contentAlignment = Alignment.Center
         ) {
             val emoji = step.iconEmoji ?: "🎒"
-            // TODO: Image loading (e.g. Coil) is pending dependency integration; rendering imageUri as remote image URL is blocked.
-            val isUrl = emoji.startsWith("http://") || emoji.startsWith("https://") || emoji.contains("/")
-            if (isUrl) {
-                Text(
-                    text = "📷",
-                    fontSize = 80.sp
+            val bitmap by produceState<android.graphics.Bitmap?>(null, step.imageUri) {
+                value = null
+                value = null
+                value = withContext(Dispatchers.IO) { StepImageCodec.decode(step.imageUri) }
+            }
+            val decoded = bitmap
+            if (decoded != null) {
+                Image(
+                    bitmap = decoded.asImageBitmap(),
+                    contentDescription = "Step photo",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit
+                )
+            } else if (step.imageUri?.startsWith("https://") == true) {
+                AsyncImage(
+                    model = step.imageUri,
+                    contentDescription = "Step photo",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit
                 )
             } else if (emoji == "🎒") {
                 Box(

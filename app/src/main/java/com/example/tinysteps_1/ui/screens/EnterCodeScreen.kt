@@ -112,6 +112,11 @@ class EnterCodeViewModel : ViewModel() {
         viewModelScope.launch {
             try {
                 val request = PairingRequestRepository().getRequest(uid)
+                if (request?.status == "revoked") {
+                    auth.signOut()
+                    uiState = EnterCodeUiState()
+                    return@launch
+                }
                 if (request != null && request.deviceUid == uid && request.requestId == uid &&
                     request.status in listOf("approved", "pending")) {
                     uiState = uiState.copy(isLoading = false, requestId = uid)
@@ -158,9 +163,14 @@ class EnterCodeViewModel : ViewModel() {
                 if (!auth.isAnonymous || auth.currentUserId == null) {
                     auth.signInAnonymously()
                 }
-                val uid = auth.currentUserId ?: error("Child sign-in failed")
+                var uid = auth.currentUserId ?: error("Child sign-in failed")
                 check(auth.isAnonymous) { "Child account required" }
-                val existing = PairingRequestRepository().getRequest(uid)
+                var existing = PairingRequestRepository().getRequest(uid)
+                if (existing?.status == "revoked") {
+                    auth.signOut()
+                    uid = auth.signInAnonymously()
+                    existing = null
+                }
                 if (existing != null && existing.deviceUid == uid && existing.requestId == uid &&
                     existing.status in listOf("approved", "pending")) {
                     uiState = uiState.copy(isLoading = false, requestId = uid)
@@ -232,6 +242,11 @@ class EnterCodeViewModel : ViewModel() {
                                         errorMessage = "Approval data is incomplete."
                                     )
                                 }
+                            }
+                            "revoked" -> {
+                                AuthRepository().signOut()
+                                uiState = EnterCodeUiState()
+                                throw CancellationException("Device unlinked")
                             }
                             "rejected" -> {
                                 uiState = uiState.copy(

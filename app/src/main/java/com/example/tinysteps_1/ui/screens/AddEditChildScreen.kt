@@ -37,6 +37,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.outlined.LinkOff
+import com.example.tinysteps_1.data.repository.DeviceConnectionRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collect
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,7 +78,9 @@ data class AddEditChildUiState(
     val isDeviceLinked: Boolean = false,
     val isEditMode: Boolean = false,
     val isLoading: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val deviceStatusKnown: Boolean = false,
+    val deviceError: Boolean = false
 )
 
 class AddEditChildViewModel : ViewModel() {
@@ -128,7 +135,6 @@ class AddEditChildViewModel : ViewModel() {
                     age = child.age,
                     avatarColor = child.avatarColor,
                     avatar = "🐻",
-                    isDeviceLinked = false,
                     isEditMode = true,
                     isLoading = false,
                     errorMessage = null
@@ -140,6 +146,37 @@ class AddEditChildViewModel : ViewModel() {
                     errorMessage = exception.localizedMessage
                         ?: "Unable to load child information."
                 )
+            }
+        }
+    }
+
+    suspend fun observeDevice(childId: String) {
+        try {
+            DeviceConnectionRepository().observeLinkedDevices(childId).collect { linked ->
+                if (uiState.childId == childId) uiState = uiState.copy(
+                    isDeviceLinked = linked, deviceStatusKnown = true, deviceError = false
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (uiState.childId == childId) uiState = uiState.copy(deviceStatusKnown = false, deviceError = true)
+        }
+    }
+
+    fun unlinkDevice() {
+        val current = uiState
+        val childId = current.childId ?: return
+        if (current.isLoading || !current.deviceStatusKnown || !current.isDeviceLinked) return
+        viewModelScope.launch {
+            uiState = uiState.copy(isLoading = true, deviceError = false)
+            try {
+                DeviceConnectionRepository().unlinkDevices(childId)
+                uiState = uiState.copy(isLoading = false, isDeviceLinked = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(isLoading = false, deviceError = true)
             }
         }
     }
@@ -301,6 +338,7 @@ fun AddEditChildRoute(
 
     LaunchedEffect(childId) {
         viewModel.initialize(childId)
+        if (!childId.isNullOrBlank() && childId != "new") viewModel.observeDevice(childId)
     }
 
     AddEditChildScreen(
@@ -321,7 +359,8 @@ fun AddEditChildRoute(
             viewModel.deleteChild(onSaveSuccess)
         },
         onBack = onBack,
-        modifier = modifier
+        modifier = modifier,
+        onUnlink = viewModel::unlinkDevice
     )
 }
 
@@ -335,13 +374,30 @@ fun AddEditChildScreen(
     onSave: () -> Unit,
     onDelete: () -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onUnlink: () -> Unit = {}
 ) {
 
     var showDeleteDialog by remember {
         mutableStateOf(false)
     }
 
+    var showUnlinkDialog by remember { mutableStateOf(false) }
+    if (showUnlinkDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnlinkDialog = false },
+            title = { Text(stringResource(R.string.ts_unlink_device)) },
+            text = { Text(stringResource(R.string.ts_unlink_confirm)) },
+            confirmButton = {
+                TextButton(onClick = { showUnlinkDialog = false; onUnlink() }) {
+                    Text(stringResource(R.string.ts_unlink_device))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnlinkDialog = false }) { Text(stringResource(R.string.btn_cancel)) }
+            }
+        )
+    }
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = {
@@ -554,8 +610,13 @@ fun AddEditChildScreen(
                             "Child"
                         },
                         isLinked = uiState.isDeviceLinked,
-                        onNewCode = onNewCode
+                        onNewCode = onNewCode,
+                        statusKnown = uiState.deviceStatusKnown && !uiState.isLoading,
+                        statusError = uiState.deviceError
                     )
+                    if (uiState.deviceError) {
+                        Text(stringResource(R.string.ts_unlink_error), color = MaterialTheme.colorScheme.error)
+                    }
 
                     Spacer(modifier = Modifier.height(32.dp))
                 }
@@ -603,12 +664,25 @@ fun AddEditChildScreen(
             }
 
             if (uiState.isEditMode) {
-
-                Spacer(modifier = Modifier.height(16.dp))
-
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = { if (uiState.isDeviceLinked) showUnlinkDialog = true else onNewCode() },
+                    enabled = !uiState.isLoading && (uiState.deviceStatusKnown || uiState.deviceError) && (!uiState.isDeviceLinked || !uiState.deviceError),
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    border = BorderStroke(1.dp, if (uiState.isDeviceLinked) Color(0xFFCBD5E1) else MaterialTheme.colorScheme.primary),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = if (uiState.isDeviceLinked) Color(0xFF334155) else MaterialTheme.colorScheme.primary)
+                ) {
+                    Icon(if (uiState.isDeviceLinked) Icons.Outlined.LinkOff else Icons.Outlined.Link, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(if (uiState.isDeviceLinked) R.string.ts_unlink_device else R.string.ts_link_device))
+                }
+                Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(Color(0xFFFCEAEA))
                         .clickable(
                             enabled = !uiState.isLoading
                         ) {
@@ -857,7 +931,9 @@ fun DeviceLinkCard(
     childName: String,
     isLinked: Boolean,
     onNewCode: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    statusKnown: Boolean = true,
+    statusError: Boolean = false
 ) {
 
     Card(
@@ -937,7 +1013,7 @@ fun DeviceLinkCard(
                     Spacer(modifier = Modifier.width(6.dp))
 
                     Text(
-                        text = if (isLinked) {
+                        text = if (statusError) stringResource(R.string.ts_device_status_error) else if (!statusKnown) stringResource(R.string.ts_device_status_loading) else if (isLinked) {
                             stringResource(
                                 id = R.string.status_linked
                             )
@@ -961,7 +1037,7 @@ fun DeviceLinkCard(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            Text(
+            if (!isLinked && (statusKnown || statusError)) Text(
                 text = stringResource(
                     id = R.string.btn_new_code
                 ),

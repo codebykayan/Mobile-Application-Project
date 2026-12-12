@@ -86,6 +86,7 @@ import com.example.tinysteps_1.data.repository.NotificationRepository
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import androidx.compose.material.icons.filled.Person
 
 enum class TaskStatus {
     ALL,
@@ -104,7 +105,8 @@ enum class ParentTab {
 data class ChildUi(
     val id: String,
     val name: String,
-    val avatarEmoji: String
+    val avatarEmoji: String,
+    val avatarColor: Long = 0xFF2563EBL
 )
 
 data class ParentTaskUi(
@@ -225,7 +227,7 @@ class ParentHomeViewModel : ViewModel() {
 
                             val taskFlows = tasks.map { task ->
                                 assignmentRepository
-                                    .getForTask(task.taskId)
+                                    .getTodayForTask(task.taskId)
                                     .flatMapLatest { assignments ->
 
                                         val assignmentFlows =
@@ -254,7 +256,8 @@ class ParentHomeViewModel : ViewModel() {
                                                             child = ChildUi(
                                                                 child.childId,
                                                                 child.name,
-                                                                "👤"
+                                                                "👤",
+                                                                child.avatarColor
                                                             ),
                                                             status = when (assignment.status) {
                                                                 "COMPLETED" ->
@@ -292,7 +295,8 @@ class ParentHomeViewModel : ViewModel() {
                                     ChildUi(
                                         it.childId,
                                         it.name,
-                                        "👤"
+                                        "👤",
+                                        it.avatarColor
                                     )
                                 },
                                 activeTasksCount = tasks.count {
@@ -595,7 +599,8 @@ fun ParentHomeScreen(
                                     name = child.name,
                                     avatar = child.avatarEmoji,
                                     selected = uiState.selectedChildId == child.id,
-                                    onClick = { onChildFilterSelected(child.id) }
+                                    onClick = { onChildFilterSelected(child.id) },
+                                    avatarColor = child.avatarColor
                                 )
                             }
                         }
@@ -784,7 +789,8 @@ fun ChildFilterChip(
     avatar: String?,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    avatarColor: Long = 0xFF2563EBL
 ) {
     FilterChip(
         selected = selected,
@@ -792,7 +798,12 @@ fun ChildFilterChip(
         label = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (avatar != null) {
-                    Text(text = avatar, fontSize = 16.sp)
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = null,
+                        tint = Color(avatarColor),
+                        modifier = Modifier.size(20.dp)
+                    )
                     Spacer(modifier = Modifier.width(6.dp))
                 }
                 Text(
@@ -960,15 +971,20 @@ fun ParentTaskCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = task.child.avatarEmoji,
-                        fontSize = 20.sp,
+                    Box(
                         modifier = Modifier
                             .size(32.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFFF1FAF4))
-                            .padding(4.dp)
-                    )
+                            .background(Color(task.child.avatarColor).copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = null,
+                            tint = Color(task.child.avatarColor),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = task.child.name,

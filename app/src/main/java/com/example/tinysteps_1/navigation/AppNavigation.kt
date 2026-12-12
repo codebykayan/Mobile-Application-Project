@@ -1,9 +1,12 @@
-﻿package com.example.tinysteps_1.navigation
+package com.example.tinysteps_1.navigation
 
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.navigation.compose.currentBackStackEntryAsState
+import kotlinx.coroutines.flow.collect
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
@@ -61,6 +64,33 @@ fun AppNavigation(
     modifier: Modifier = Modifier,
     navController: NavHostController = rememberNavController()
 ) {
+    val currentEntry by navController.currentBackStackEntryAsState()
+    val childSessionActive = currentEntry?.destination?.route in setOf(
+        Routes.CHOOSE_CHILD, Routes.CHOOSE_BUDDY, Routes.CHILD_HOME,
+        Routes.STEP_BY_STEP_TASK, Routes.TASK_COMPLETED, Routes.CHILD_TASKS,
+        Routes.CHILD_REWARDS, Routes.MY_REWARDS, Routes.CHILD_PROFILE
+    )
+    LaunchedEffect(childSessionActive) {
+        val auth = AuthRepository()
+        val deviceUid = auth.currentUserId
+        if (childSessionActive && auth.isAnonymous && deviceUid != null) {
+            try {
+                PairingRequestRepository().observeRequest(deviceUid).collect { request ->
+                    if (request?.status == "revoked" && auth.currentUserId == deviceUid) {
+                        auth.signOut()
+                        navController.navigate(Routes.CHILD_ENTERCODE) {
+                            popUpTo(navController.graph.id) { inclusive = false }
+                            launchSingleTop = true
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("TinyStepsPairing", "Unable to monitor device connection", e)
+            }
+        }
+    }
     NavHost(
         navController = navController,
         startDestination = Routes.SPLASH,
@@ -103,7 +133,14 @@ fun AppNavigation(
                             else "child_home?childId=${child.childId}"
                         } else {
                             Log.d("TinyStepsPairing", "No valid approved connection; status=${request?.status}")
-                            Routes.CHILD_ENTERCODE
+                            when (request?.status) {
+                                "revoked" -> {
+                                    auth.signOut()
+                                    Routes.CHILD_ENTERCODE
+                                }
+                                "pending" -> Routes.CHILD_ENTERCODE
+                                else -> Routes.ROLE_SELECTION
+                            }
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -596,7 +633,12 @@ fun AppNavigation(
                     }
                 },
                 onBack = {
-                    navController.popBackStack()
+                    val auth = AuthRepository()
+                    if (auth.isAnonymous) auth.signOut()
+                    navController.navigate(Routes.ROLE_SELECTION) {
+                        popUpTo(navController.graph.id) { inclusive = false }
+                        launchSingleTop = true
+                    }
                 }
             )
         }

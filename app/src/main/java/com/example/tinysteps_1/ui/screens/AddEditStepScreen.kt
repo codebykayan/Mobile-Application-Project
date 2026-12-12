@@ -1,6 +1,13 @@
 package com.example.tinysteps_1.ui.screens
 
 import android.net.Uri
+import android.content.Context
+import androidx.lifecycle.viewModelScope
+import com.example.tinysteps_1.data.model.StepImageCodec
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import coil.compose.AsyncImage
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -60,7 +67,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tinysteps_1.R
 import com.example.tinysteps_1.ui.theme.TinyStepsTheme
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -85,12 +91,15 @@ class AddEditStepViewModel : ViewModel() {
     var uiState by mutableStateOf(AddEditStepUiState())
         private set
 
+    private var imageJob: Job? = null
+
     fun initialize(
         taskId: String?,
         stepId: String?,
         existingStep: TaskStepUi? = null,
         stepsCount: Int = 0
     ) {
+        imageJob?.cancel()
         val isEditMode = !stepId.isNullOrBlank()
 
         uiState = AddEditStepUiState(
@@ -114,12 +123,24 @@ class AddEditStepViewModel : ViewModel() {
         uiState = uiState.copy(hint = text)
     }
 
-    fun onImageSelected(uriString: String) {
-        uiState = uiState.copy(imageUri = uriString)
+    fun onImageSelected(context: Context, uri: Uri) {
+        imageJob?.cancel()
+        uiState = uiState.copy(isLoading = true, errorMessage = null)
+        imageJob = viewModelScope.launch {
+            try {
+                val encoded = StepImageCodec.encode(context.applicationContext, uri)
+                uiState = uiState.copy(imageUri = encoded, isLoading = false, errorMessage = null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(isLoading = false, errorMessage = e.message ?: "Unable to prepare photo")
+            }
+        }
     }
 
     fun onRemovePhoto() {
-        uiState = uiState.copy(imageUri = null)
+        imageJob?.cancel()
+        uiState = uiState.copy(imageUri = null, isLoading = false, errorMessage = null)
     }
 
     fun validateAndSave(): Boolean {
@@ -130,7 +151,7 @@ class AddEditStepViewModel : ViewModel() {
         return true
     }
     fun getStepData(): TaskStepUi? {
-        if (!validateAndSave()) return null
+        if (uiState.isLoading || !validateAndSave()) return null
 
         return TaskStepUi(
             id = uiState.stepId
@@ -159,11 +180,12 @@ fun AddEditStepRoute(
         viewModel.initialize(taskId, stepId, existingStep, stepsCount)
     }
 
+    val context = LocalContext.current
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            viewModel.onImageSelected(uri.toString())
+            viewModel.onImageSelected(context, uri)
         }
     }
 
@@ -286,7 +308,11 @@ fun AddEditStepScreen(
             // Error Message (if any)
             if (uiState.errorMessage != null) {
                 Text(
-                    text = uiState.errorMessage,
+                    text = when (uiState.errorMessage) {
+                        "Please enter what the child should do" -> stringResource(R.string.ts_step_instruction_required)
+                        "Unable to prepare photo" -> stringResource(R.string.ts_step_photo_prepare_error)
+                        else -> uiState.errorMessage
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(bottom = 12.dp)
@@ -488,20 +514,31 @@ fun StepPhotoCard(
             value = null
             value = withContext(Dispatchers.IO) {
                 imageUri?.let { uri ->
-                    try {
-                        context.contentResolver
-                            .openInputStream(Uri.parse(uri))
-                            ?.use { BitmapFactory.decodeStream(it) }
-                    } catch (e: Exception) {
-                        null
-                    }
+                    if (StepImageCodec.isEncoded(uri)) {
+                        StepImageCodec.decode(uri)
+                    } else if (uri.startsWith("content://")) {
+                        try {
+                            StepImageCodec.decode(StepImageCodec.encode(context, Uri.parse(uri)))
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            null
+                        }
+                    } else null
                 }
             }
         }
 
         val selectedBitmap = bitmap
 
-        if (selectedBitmap != null) {
+        if (imageUri?.startsWith("https://") == true) {
+            AsyncImage(
+                model = imageUri,
+                contentDescription = "Step photo",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else if (selectedBitmap != null) {
             Image(
                 bitmap = selectedBitmap.asImageBitmap(),
                 contentDescription = "Step photo",

@@ -147,7 +147,7 @@ class MyTasksViewModel : ViewModel() {
                     }
                 }
 
-                taskAssignmentRepository.getForChild(childId)
+                taskAssignmentRepository.getTodayForChild(childId)
                     .catch { e ->
                         if (uiState.childId == childId) {
                             uiState = uiState.copy(
