@@ -18,7 +18,7 @@ class ChildRepository {
 
     private val children = Firebase.firestore.collection("children")
 
-    // Get the currently signed-in parent
+
 
     private fun currentParentId(): String {
         val user = Firebase.auth.currentUser

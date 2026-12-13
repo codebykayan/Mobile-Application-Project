@@ -60,32 +60,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import java.security.MessageDigest
 
-object MockPairingRepository {
-    private val activeCodes = mutableMapOf<String, String>(
-        "482913" to "1",
-        "123456" to "2"
-    )
-
-    fun registerCode(code: String, childId: String, previousCode: String? = null) {
-        if (!previousCode.isNullOrBlank()) {
-            activeCodes.remove(previousCode)
-        }
-        activeCodes[code] = childId
-    }
-
-    fun validateAndConsumeCode(code: String): String? {
-        val childId = activeCodes[code]
-        if (childId != null) {
-            activeCodes.remove(code)
-            return childId
-        }
-        return null
-    }
-
-    fun isCodeValid(code: String): Boolean {
-        return activeCodes.containsKey(code)
-    }
-}
 
 data class EnterCodeUiState(
     val enteredCode: String = "",
